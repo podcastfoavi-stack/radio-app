@@ -661,7 +661,7 @@ export const REDETOONS_CATALOGO_DATA: RedeToonsItem[] = [
     ano: '1986',
     audio: 'Dublagem Clássica Gota Mágica',
     qualidade: 'HD 1080p',
-    poster: 'https://images.unsplash.com/photo-1579783902614-a3fb3927b675?auto=format&fit=crop&w=800&q=80',
+    poster: 'https://static.tvmaze.com/uploads/images/medium_portrait/20/52044.jpg',
     sinopse: 'Seiya de Pégaso e os cavaleiros de bronze elevam seus cosmos até o infinito para proteger a deusa Athena.',
     embedUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4'
   },

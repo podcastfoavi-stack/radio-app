@@ -224,6 +224,95 @@ export function initRadioRuntime() {
 
   const $ = (id: string) => document.getElementById(id);
 
+  function buildBrightPosterSvg(title: string, cat: string): string {
+    const cleanT = String(title || 'CINE BRASIL LÍDER')
+      .replace(/\([^)]*\)/g, '')
+      .replace(/-\s*\d{4}.*/g, '')
+      .replace(/[<>&"']/g, '')
+      .trim();
+    const words = cleanT.split(/\s+/).filter(Boolean);
+    const line1 = words.slice(0, 2).join(' ').slice(0, 18) || 'BRASIL LÍDER';
+    const line2 = words.slice(2, 5).join(' ').slice(0, 18);
+    const catClean = String(cat || 'DESTAQUE').replace(/[<>&"']/g, '').toUpperCase().slice(0, 14);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 440" width="300" height="440"><defs><linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#1d4ed8"/><stop offset="55%" stop-color="#0039a6"/><stop offset="100%" stop-color="#009c3b"/></linearGradient></defs><rect width="300" height="440" rx="14" fill="url(#bg)"/><rect x="14" y="14" width="272" height="412" rx="12" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="2"/><rect x="82" y="34" width="136" height="26" rx="13" fill="rgba(0,39,118,0.55)" stroke="#ffdf00" stroke-width="1.5"/><text x="150" y="51" font-family="sans-serif" font-size="11" font-weight="900" fill="#ffdf00" text-anchor="middle">${catClean} • HD</text><circle cx="150" cy="148" r="44" fill="rgba(255,255,255,0.16)" stroke="#ffdf00" stroke-width="2.5"/><polygon points="140,130 140,166 172,148" fill="#ffdf00"/><text x="150" y="255" font-family="sans-serif" font-size="20" font-weight="900" fill="#ffffff" text-anchor="middle">${line1}</text>${line2 ? `<text x="150" y="284" font-family="sans-serif" font-size="18" font-weight="800" fill="#fde047" text-anchor="middle">${line2}</text>` : ''}<text x="150" y="395" font-family="sans-serif" font-size="11" font-weight="800" fill="#ffdf00" text-anchor="middle">CINE BRASIL LÍDER FM</text></svg>`;
+    return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+  }
+
+  function resolvePosterDisplayUrl(rawUrl: string, title: string, cat: string): string {
+    const clean = String(rawUrl || '').trim();
+    if (clean.startsWith('data:')) return clean;
+    const isDirectReliableCdn = /^https?:\/\/(?:image\.tmdb\.org|static\.tvmaze\.com|m\.media-amazon\.com|ia\.media-imdb\.com|images\.unsplash\.com|i\.ytimg\.com|is\d+-ssl\.mzstatic\.com)\//i.test(clean);
+    if (isDirectReliableCdn) return clean;
+    if (/^https?:\/\//i.test(clean) && !/redecanais\.(?:ae|tr|la|do|ac|sx|rs|cx)/i.test(clean)) {
+      return `/api/image-proxy?url=${encodeURIComponent(clean)}&title=${encodeURIComponent(title || '')}&cat=${encodeURIComponent(cat || 'Destaque')}`;
+    }
+    if (title) {
+      return `/api/image-proxy?url=&title=${encodeURIComponent(title)}&cat=${encodeURIComponent(cat || 'Destaque')}`;
+    }
+    return buildBrightPosterSvg(title, cat);
+  }
+
+  const posterClientCache = new Map<string, string>();
+  (window as any).handlePosterImgError = async (imgEl: HTMLImageElement, title: string, cat: string, rawUrl: string = '') => {
+    if (!imgEl) return;
+    const step = Number(imgEl.dataset.posterStep || '0');
+    imgEl.dataset.posterStep = String(step + 1);
+    const cacheKey = `${(title || '').toLowerCase()}::${(cat || '').toLowerCase()}`;
+    if (posterClientCache.has(cacheKey) && step < 2) {
+      const hit = posterClientCache.get(cacheKey)!;
+      if (hit && imgEl.src !== hit) {
+        imgEl.src = hit;
+        return;
+      }
+    }
+    if (step === 0) {
+      const cleanOrig = String(rawUrl || '').trim();
+      if (/^https?:\/\//i.test(cleanOrig) && !imgEl.src.includes(cleanOrig.slice(0, 32)) && !/redecanais\./i.test(cleanOrig)) {
+        imgEl.src = cleanOrig;
+        return;
+      }
+    }
+    if (step <= 1 && title) {
+      const cleanQ = String(title)
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/-\s*(?:Temporada|Temp\.?|Epis[oó]dio|S[eé]rie\s+Completa|Edi[çc][ãa]o\s+Especial|Cole[çc][ãa]o\s+Completa)[^-]*/gi, ' ')
+        .replace(/-\s*\d{4}.*/gi, ' ')
+        .replace(/\b(?:Dublado|Legendado|Nacional|Completa|Completo|Remasterizada|1080p|720p|4K|HD|Full HD)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleanQ.length >= 2) {
+        try {
+          const tvRes = await fetch(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(cleanQ)}`, { signal: AbortSignal.timeout(3500) });
+          if (tvRes.ok) {
+            const list: any[] = await tvRes.json();
+            const found = Array.isArray(list) ? list.find((e: any) => e?.show?.image?.medium || e?.show?.image?.original) : null;
+            const url = found?.show?.image?.medium || found?.show?.image?.original;
+            if (url) {
+              posterClientCache.set(cacheKey, url);
+              imgEl.src = url;
+              return;
+            }
+          }
+        } catch {}
+        try {
+          const itRes = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(cleanQ)}&media=movie&entity=movie&limit=2`, { signal: AbortSignal.timeout(3500) });
+          if (itRes.ok) {
+            const itData: any = await itRes.json();
+            const art = itData?.results?.[0]?.artworkUrl100;
+            if (art) {
+              const hi = String(art).replace(/100x100bb/i, '600x600bb');
+              posterClientCache.set(cacheKey, hi);
+              imgEl.src = hi;
+              return;
+            }
+          }
+        } catch {}
+      }
+    }
+    imgEl.onerror = null;
+    imgEl.src = buildBrightPosterSvg(title, cat);
+  };
+
   let metadataTocandoAgora = "Brasil Líder FM - Ao Vivo 24h";
   let currentArtistName = 'Brasil Líder FM';
   let currentSongName = 'Ao Vivo 24h';
@@ -801,6 +890,8 @@ export function initRadioRuntime() {
     try {
       const res = await fetch('/api/radio/daily-songs', { cache: 'no-store' });
       if (!res.ok) return;
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('application/json')) return;
       const srv: any = await res.json();
       if (!srv || !srv.dateKey || !Array.isArray(srv.songs)) return;
       const todayKey = getSaoPauloDateKey();
@@ -829,8 +920,17 @@ export function initRadioRuntime() {
             liked: dailyLikedKeysSet.has(lk)
           };
         });
-      if (Array.isArray(srv.songs)) {
-        dailyPlayedSongsStore.songs = validServer;
+      if (validServer.length > 0) {
+        const merged = [...validServer];
+        const seenMerged = new Set(validServer.map((s) => `${getTrackLikeKey(s.cantor, s.musica)}::${s.hora}`));
+        for (const localItem of dailyPlayedSongsStore.songs) {
+          const mk = `${getTrackLikeKey(localItem.cantor, localItem.musica)}::${localItem.hora}`;
+          if (!seenMerged.has(mk) && isMusicaRealValida(localItem.cantor, localItem.musica)) {
+            seenMerged.add(mk);
+            merged.push(localItem);
+          }
+        }
+        dailyPlayedSongsStore.songs = merged.slice(0, 250);
         saveDailyPlayedSongs();
         renderDailyPlayedSongsPanel();
       }
@@ -4246,7 +4346,7 @@ export function initRadioRuntime() {
     }
     const nextDelay = typeof delayMs === 'number'
       ? delayMs
-      : (radioInInterval ? 2000 : 6000);
+      : (radioInInterval ? 2000 : (dailyPlayedSongsStore.songs.length === 0 ? 4000 : 6000));
     audioRecognitionPollTimer = setTimeout(() => {
       pollAudioRecognitionNowPlaying();
     }, nextDelay);
@@ -4489,12 +4589,112 @@ export function initRadioRuntime() {
     }
   }
 
+  let lastClientStreamRecognizeAt = 0;
+  let isClientStreamRecognizeInFlight = false;
+
+  async function tryClientStreamRecognition() {
+    const nowMs = Date.now();
+    if (isClientStreamRecognizeInFlight || nowMs - lastClientStreamRecognizeAt < 18000 || radioInInterval) return;
+    isClientStreamRecognizeInFlight = true;
+    lastClientStreamRecognizeAt = nowMs;
+    try {
+      const ctrl = new AbortController();
+      const streamTimeout = setTimeout(() => ctrl.abort(), 6500);
+      const streamRes = await fetch('https://stm3.painelaudiocast.com.br:7626/stream//', {
+        signal: ctrl.signal,
+        cache: 'no-store'
+      });
+      if (!streamRes.ok || !streamRes.body) {
+        clearTimeout(streamTimeout);
+        return;
+      }
+      const reader = streamRes.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      const readUntil = Date.now() + 4500;
+      while (totalBytes < 180000 && Date.now() < readUntil) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length > 0) {
+          chunks.push(value);
+          totalBytes += value.length;
+        }
+      }
+      clearTimeout(streamTimeout);
+      try { await reader.cancel(); } catch {}
+      if (totalBytes < 32000) return;
+
+      const mp3Buf = new Uint8Array(totalBytes);
+      let off = 0;
+      for (const c of chunks) {
+        mp3Buf.set(c, off);
+        off += c.length;
+      }
+
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx({ sampleRate: 16000 });
+      try {
+        const audioBuf = await ctx.decodeAudioData(mp3Buf.buffer.slice(0));
+        const offline = new OfflineAudioContext(1, Math.min(16000 * 6, Math.round(audioBuf.duration * 16000)), 16000);
+        const src = offline.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(offline.destination);
+        src.start(0);
+        const rendered = await offline.startRendering();
+        const floatSamples = rendered.getChannelData(0);
+        const pcm16 = new Int16Array(floatSamples.length);
+        for (let i = 0; i < floatSamples.length; i++) {
+          const s = Math.max(-1, Math.min(1, floatSamples[i]));
+          pcm16[i] = s < 0 ? s * 32768 : s * 32767;
+        }
+        const recResp = await fetch('/api/radio/recognize-pcm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: pcm16.buffer
+        });
+        if (recResp.ok) {
+          const recData: any = await recResp.json();
+          if (recData?.recognized && recData.artist && recData.song) {
+            const art = stripBlocoArtifacts(String(recData.artist));
+            const sng = stripBlocoArtifacts(String(recData.song));
+            if (isMusicaRealValida(art, sng)) {
+              recognizedArtistName = art;
+              recognizedSongName = sng;
+              hasRecognizedSong = true;
+              updatePlayerLed(art, sng);
+              const horaAtualSp = new Intl.DateTimeFormat('pt-BR', {
+                timeZone: 'America/Sao_Paulo',
+                hour: '2-digit',
+                minute: '2-digit'
+              }).format(new Date());
+              registrarMusicaTocadaDoDia(horaAtualSp, art, sng, recData.program || currentProgramName);
+            }
+          }
+        }
+      } finally {
+        try { await ctx.close(); } catch {}
+      }
+    } catch {
+    } finally {
+      isClientStreamRecognizeInFlight = false;
+    }
+  }
+
   async function pollAudioRecognitionNowPlaying() {
     if (isAudioRecognitionInFlight) return;
     isAudioRecognitionInFlight = true;
     try {
       const resp = await fetch('/api/radio/now-playing', { cache: 'no-store' });
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        void tryClientStreamRecognition();
+        return;
+      }
+      const cType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (!cType.includes('application/json')) {
+        void tryClientStreamRecognition();
+        return;
+      }
       const data = await resp.json();
 
       if (data && Array.isArray(data.playedHistory)) {
@@ -4614,6 +4814,10 @@ export function initRadioRuntime() {
         }
       }
 
+      if (!data?.isMusic && !isBreakDetected && (data?.serverlessNoFfmpeg || dailyPlayedSongsStore.songs.length === 0)) {
+        void tryClientStreamRecognition();
+      }
+
       if (hasRecognizedSong && (!voxhdKnowsProgram || !data || data.isMusic === false)) {
         hasRecognizedSong = false;
         recognizedArtistName = '';
@@ -4623,6 +4827,7 @@ export function initRadioRuntime() {
         startLedSequenceCycle(false, 'programa');
       }
     } catch {
+      void tryClientStreamRecognition();
     } finally {
       isAudioRecognitionInFlight = false;
       scheduleNextAudioRecognitionPoll();
@@ -6407,8 +6612,8 @@ export function initRadioRuntime() {
     const pFallback = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#0f172a"/><circle cx="12" cy="8" r="4" fill="#94a3b8"/><path d="M5 21c1-5 4-7 7-7s6 2 7 7" fill="#94a3b8"/></svg>')}`;
 
     container.innerHTML = games.map((g) => {
-      const aLogo = g.awayLogo ? `/api/image-proxy?url=${encodeURIComponent(g.awayLogo)}` : getFallbackShieldSvg(g.awayName);
-      const hLogo = g.homeLogo ? `/api/image-proxy?url=${encodeURIComponent(g.homeLogo)}` : getFallbackShieldSvg(g.homeName);
+      const aLogo = g.awayLogo ? String(g.awayLogo) : getFallbackShieldSvg(g.awayName);
+      const hLogo = g.homeLogo ? String(g.homeLogo) : getFallbackShieldSvg(g.homeName);
       const dayTxt = escapeTickerText(g.dayLabel || 'Hoje');
       const timeTxt = escapeTickerText(g.timeLabel || g.statusText || 'NBA');
       const isFin = Boolean(g.isFinal || g.isFinished || g.state === 'post');
@@ -6423,7 +6628,7 @@ export function initRadioRuntime() {
           leadersList.map((ldr) => {
             const pName = escapeTickerText(ldr.playerName || '');
             if (!pName) return '';
-            const pImg = ldr.headshot ? `/api/image-proxy?url=${encodeURIComponent(ldr.headshot)}` : pFallback;
+            const pImg = ldr.headshot ? String(ldr.headshot) : pFallback;
             const pStat = ldr.statShort ? ` <span style="color:#1d428a;">(${escapeTickerText(ldr.statShort)})</span>` : '';
             return `<span style="display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:800; color:var(--blue-deep); background:rgba(29,66,138,0.05); padding:3px 8px; border-radius:99px;"><img referrerPolicy="no-referrer" src="${pImg}" alt="" style="width:18px; height:18px; border-radius:50%; object-fit:cover;" onerror="this.onerror=null;this.src='${pFallback}'" />${pName}${pStat}</span>`;
           }).filter(Boolean).join('') +
@@ -6462,12 +6667,64 @@ export function initRadioRuntime() {
   async function carregarEspnNbaResultados() {
     try {
       const res = await fetch('/api/espn/nba-resultados');
-      if (res.ok) {
+      if (res.ok && (res.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
         const d = await res.json();
         const gamesArr = Array.isArray(d) ? d : (Array.isArray(d?.games) ? d.games : []);
         if (gamesArr.length > 0) {
           espnNbaGamesList = gamesArr;
           renderEspnNbaCalendar(gamesArr);
+          return;
+        }
+      }
+    } catch {}
+    // Fallback direto CORS na API oficial da ESPN NBA (funciona em deploy estático)
+    try {
+      const espnRes = await fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard');
+      if (espnRes.ok) {
+        const espnJson: any = await espnRes.json();
+        const evs = Array.isArray(espnJson?.events) ? espnJson.events : [];
+        const mapped = evs.map((ev: any) => {
+          const comp = ev.competitions?.[0];
+          const away = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+          const home = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+          if (!away || !home) return null;
+          const st = ev.status?.type?.state || 'pre';
+          let timeLabel = '';
+          let dayLabel = 'Hoje';
+          try {
+            const dt = new Date(ev.date);
+            if (!isNaN(dt.getTime())) {
+              timeLabel = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(dt);
+              dayLabel = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(dt);
+            }
+          } catch {}
+          const leadersRaw = (comp?.leaders || []).slice(0, 2).map((l: any) => {
+            const top = l?.leaders?.[0];
+            return top?.athlete ? {
+              playerName: top.athlete.displayName || top.athlete.shortName || '',
+              headshot: top.athlete.headshot || '',
+              statShort: top.displayValue || ''
+            } : null;
+          }).filter(Boolean);
+          return {
+            awayName: away.team?.shortDisplayName || away.team?.displayName || 'Visitante',
+            homeName: home.team?.shortDisplayName || home.team?.displayName || 'Mandante',
+            awayLogo: away.team?.logo || '',
+            homeLogo: home.team?.logo || '',
+            awayScore: st === 'pre' ? null : (away.score ?? '0'),
+            homeScore: st === 'pre' ? null : (home.score ?? '0'),
+            state: st,
+            isLive: st === 'in',
+            isFinal: st === 'post',
+            statusText: ev.status?.type?.shortDetail || ev.status?.type?.detail || '',
+            dayLabel,
+            timeLabel,
+            leaders: leadersRaw
+          };
+        }).filter(Boolean);
+        if (mapped.length > 0) {
+          espnNbaGamesList = mapped;
+          renderEspnNbaCalendar(mapped);
         }
       }
     } catch {}
@@ -7257,9 +7514,11 @@ export function initRadioRuntime() {
             const itemDes: any = desList[currentDesenhoRetroIndex % desList.length];
             currentDesenhoRetroIndex = (currentDesenhoRetroIndex + 1) % desList.length;
             const rawCoverUrl = itemDes.imagem || itemDes.capa || '';
-            const resolvedCoverUrl = rawCoverUrl.startsWith('http') ? `/api/image-proxy?url=${encodeURIComponent(rawCoverUrl)}` : rawCoverUrl;
+            const resolvedCoverUrl = rawCoverUrl.startsWith('http')
+              ? resolvePosterDisplayUrl(rawCoverUrl, itemDes.titulo || '', 'Desenho')
+              : rawCoverUrl;
             const capaImgHtml = resolvedCoverUrl
-              ? `<img src="${resolvedCoverUrl}" alt="" class="ticker-cartoon-cover" style="width:24px; height:28px; border-radius:4px; object-fit:cover; vertical-align:middle; display:inline-block;" onerror="this.style.display='none'" />`
+              ? `<img src="${resolvedCoverUrl}" data-orig-src="${escapeTickerText(rawCoverUrl)}" data-poster-title="${escapeTickerText(itemDes.titulo || '')}" data-poster-cat="Desenho" alt="" class="ticker-cartoon-cover" style="width:24px; height:28px; border-radius:4px; object-fit:cover; vertical-align:middle; display:inline-block;" onerror="window.handlePosterImgError && window.handlePosterImgError(this)" />`
               : '';
             const anoSuffix = itemDes.ano ? ` (${itemDes.ano})` : '';
             const studioSuffix = itemDes.estudio ? ` — ${itemDes.estudio}` : '';
@@ -7300,11 +7559,13 @@ export function initRadioRuntime() {
         case 'redecanais_destaque': {
           label = "CINEMA & SÉRIES"; className = "ticker-label lbl-data";
           const destaque = getLiveRedeCanaisDestaqueAtual(true);
-          const proxiedPoster = `/api/image-proxy?url=${encodeURIComponent(destaque.poster || '')}&title=${encodeURIComponent(destaque.titulo)}&cat=${encodeURIComponent(destaque.categoriaLabel)}`;
-          const svgFallback = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120" viewBox="0 0 80 120"><rect width="80" height="120" rx="8" fill="#0f172a"/><text x="40" y="64" font-family="sans-serif" font-size="11" font-weight="bold" fill="#ffd700" text-anchor="middle">${(destaque.titulo || 'TV').slice(0, 10)}</text></svg>`)}`;
+          const proxiedPoster = resolvePosterDisplayUrl(destaque.poster || '', destaque.titulo, destaque.categoriaLabel);
+          const escPosterTitle = (destaque.titulo || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+          const escPosterCat = (destaque.categoriaLabel || '').replace(/'/g, "\\'");
+          const escRawPoster = (destaque.poster || '').replace(/'/g, "\\'");
           items = [
             `<div class="ticker-item" style="display:inline-flex; align-items:center; gap:8px;">` +
-            `<img src="${proxiedPoster}" alt="${escapeTickerText(destaque.titulo)}" class="ticker-redecanais-cover" style="width:24px; height:34px; object-fit:cover; border-radius:4px; border:1px solid #ffd700; vertical-align:middle; display:inline-block; margin-right:4px;" onerror="this.onerror=null; this.src='${svgFallback}';" />` +
+            `<img src="${proxiedPoster}" referrerpolicy="no-referrer" alt="${escapeTickerText(destaque.titulo)}" class="ticker-redecanais-cover" style="width:24px; height:34px; object-fit:cover; border-radius:4px; border:1px solid #ffd700; vertical-align:middle; display:inline-block; margin-right:4px;" onerror="window.handlePosterImgError && window.handlePosterImgError(this, '${escPosterTitle}', '${escPosterCat}', '${escRawPoster}');" />` +
             `<span style="background:linear-gradient(135deg, #009c3b, #002776); color:#ffd700; font-weight:900; padding:2px 8px; border-radius:4px; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">PARA HOJE INDICAMOS ESSE GRANDE SUCESSO:</span> ` +
             `<strong style="color:#ffffff; font-size:13px;">${escapeTickerText(destaque.titulo.toUpperCase())}</strong> ` +
             `<span style="background:${destaque.categoriaCor}; color:#ffffff; font-weight:800; font-size:10px; padding:2px 6px; border-radius:4px; text-transform:uppercase;">${escapeTickerText(destaque.categoriaLabel)}</span> ` +
@@ -8461,11 +8722,13 @@ export function initRadioRuntime() {
         case 'saimo_tv_destaque': {
           label = "CINEMA & SÉRIES"; className = "ticker-label lbl-info";
           const stv = getLiveRedeCanaisDestaqueAtual(true);
-          const proxiedStvPoster = `/api/image-proxy?url=${encodeURIComponent(stv.poster || '')}&title=${encodeURIComponent(stv.titulo)}&cat=${encodeURIComponent(stv.categoriaLabel)}`;
-          const svgFallbackStv = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120" viewBox="0 0 80 120"><rect width="80" height="120" rx="8" fill="#0f172a"/><text x="40" y="64" font-family="sans-serif" font-size="11" font-weight="bold" fill="#ffd700" text-anchor="middle">${(stv.titulo || 'TV').slice(0, 10)}</text></svg>`)}`;
+          const proxiedStvPoster = resolvePosterDisplayUrl(stv.poster || '', stv.titulo, stv.categoriaLabel);
+          const escStvTitle = (stv.titulo || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+          const escStvCat = (stv.categoriaLabel || '').replace(/'/g, "\\'");
+          const escStvRaw = (stv.poster || '').replace(/'/g, "\\'");
           items = [
             `<div class="ticker-item tv-program-ticker-item" style="display:inline-flex; align-items:center; gap:10px;">` +
-              `<img src="${proxiedStvPoster}" alt="${escapeTickerText(stv.titulo)}" class="ticker-redecanais-cover" style="width:28px; height:38px; object-fit:cover; border-radius:4px; box-shadow:0 2px 8px rgba(0,0,0,0.5); vertical-align:middle; border:1px solid rgba(255,255,255,0.2);" onerror="this.onerror=null; this.src='${svgFallbackStv}';" />` +
+              `<img src="${proxiedStvPoster}" referrerpolicy="no-referrer" alt="${escapeTickerText(stv.titulo)}" class="ticker-redecanais-cover" style="width:28px; height:38px; object-fit:cover; border-radius:4px; box-shadow:0 2px 8px rgba(0,0,0,0.5); vertical-align:middle; border:1px solid rgba(255,255,255,0.2);" onerror="window.handlePosterImgError && window.handlePosterImgError(this, '${escStvTitle}', '${escStvCat}', '${escStvRaw}');" />` +
               `<span style="background:${stv.categoriaCor}; color:#ffffff; font-size:10px; font-weight:800; padding:2px 6px; border-radius:4px; text-transform:uppercase;">${escapeTickerText(stv.categoriaLabel)}</span> ` +
               `<strong style="color:#ffffff; font-weight:800;">${escapeTickerText(stv.titulo)} (${escapeTickerText(stv.ano)}):</strong> ` +
               `<span style="color:#ffffff; font-weight:600;">${escapeTickerText(stv.sinopse)}</span> ` +
@@ -8512,8 +8775,8 @@ export function initRadioRuntime() {
           if (espnNbaGamesList.length > 0) {
             const g = espnNbaGamesList[currentEspnNbaIdx % espnNbaGamesList.length];
             currentEspnNbaIdx = (currentEspnNbaIdx + 1) % espnNbaGamesList.length;
-            const aLogo = g.awayLogo ? `/api/image-proxy?url=${encodeURIComponent(g.awayLogo)}` : getFallbackShieldSvg(g.awayName);
-            const hLogo = g.homeLogo ? `/api/image-proxy?url=${encodeURIComponent(g.homeLogo)}` : getFallbackShieldSvg(g.homeName);
+            const aLogo = g.awayLogo ? String(g.awayLogo) : getFallbackShieldSvg(g.awayName);
+            const hLogo = g.homeLogo ? String(g.homeLogo) : getFallbackShieldSvg(g.homeName);
             const isFin = Boolean(g.isFinal || g.isFinished || g.state === 'post');
             const statusBg = g.isLive ? 'rgba(239,68,68,0.28); color:#fca5a5; border:1px solid rgba(239,68,68,0.5)' : (isFin ? 'rgba(0,200,83,0.22); color:#6ee7b7; border:1px solid rgba(0,200,83,0.4)' : 'rgba(255,215,0,0.2); color:#fde047; border:1px solid rgba(255,215,0,0.4)');
             const pFallback = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#0f172a"/><circle cx="12" cy="8" r="4" fill="#94a3b8"/><path d="M5 21c1-5 4-7 7-7s6 2 7 7" fill="#94a3b8"/></svg>')}`;
@@ -8525,7 +8788,7 @@ export function initRadioRuntime() {
             const leadersHtml = leadersList.slice(0, 2).map((ldr: any) => {
               const pName = escapeTickerText(ldr.playerName || '');
               if (!pName) return '';
-              const pImg = ldr.headshot ? `/api/image-proxy?url=${encodeURIComponent(ldr.headshot)}` : pFallback;
+              const pImg = ldr.headshot ? String(ldr.headshot) : pFallback;
               const pStat = ldr.statShort ? `<span style="color:#93c5fd; font-weight:800; font-size:11px;">(${escapeTickerText(ldr.statShort)})</span>` : '';
               return (
                 `<span style="display:inline-flex; align-items:center; gap:5px;">` +
@@ -11724,13 +11987,10 @@ export function initRadioRuntime() {
     if (!trimmed) return '';
     if (trimmed.startsWith('/api/image-proxy') || trimmed.startsWith('data:')) return trimmed;
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      // Apenas sites que bloqueiam hotlink externo passam pelo proxy; CDNs públicos carregam diretamente inclusive em deploy estático
       const needsProxy =
-        trimmed.includes('images.fotmob.com') ||
-        trimmed.includes('imagecache.365scores.com') ||
         trimmed.includes('futebolnatv.com.br') ||
-        trimmed.includes('placardefutebol') ||
-        trimmed.includes('upload.wikimedia.org') ||
-        trimmed.includes('thesportsdb.com');
+        trimmed.includes('placardefutebol');
       if (needsProxy) {
         return `/api/image-proxy?url=${encodeURIComponent(trimmed)}&cat=crest`;
       }
@@ -15090,9 +15350,59 @@ export function initRadioRuntime() {
       const hintQuery = (teamHint?.home && teamHint?.away)
         ? `&home=${encodeURIComponent(teamHint.home)}&away=${encodeURIComponent(teamHint.away)}`
         : '';
-      const res = await fetch(`/api/fotmob/matchDetails?matchId=${rawId}${forceRefresh ? '&force=1' : ''}${hintQuery}`);
-      if (!res.ok) return;
-      const data = await res.json();
+      let data: any = null;
+      try {
+        const res = await fetch(`/api/fotmob/matchDetails?matchId=${rawId}${forceRefresh ? '&force=1' : ''}${hintQuery}`);
+        if (res.ok && (res.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
+          data = await res.json();
+        }
+      } catch {}
+
+      if (!data && /^\d+$/.test(String(rawId))) {
+        try {
+          const r365 = await fetch(`https://webws.365scores.com/web/game/?appTypeId=5&langId=31&gameId=${encodeURIComponent(String(rawId))}`);
+          if (r365.ok) {
+            const gJson: any = await r365.json();
+            const g = gJson?.game || gJson;
+            if (g && Array.isArray(g.events)) {
+              const mappedEvents = g.events.map((ev: any) => {
+                const isHome = Number(ev.competitorId) === Number(g.homeCompetitor?.id);
+                const tId = Number(ev.eventType?.id || 0);
+                const tName = String(ev.eventType?.name || '').toLowerCase();
+                const isGoal = tId === 1 || tName.includes('gol') || tName.includes('goal');
+                const isYellow = tId === 2 || tName.includes('amarelo') || tName.includes('yellow');
+                const isRed = tId === 3 || tName.includes('vermelho') || tName.includes('red');
+                const isOwn = tName.includes('contra') || tName.includes('own');
+                if (!isGoal && !isYellow && !isRed) return null;
+                return {
+                  type: isGoal ? (isOwn ? 'OwnGoal' : 'Goal') : 'Card',
+                  cardType: isRed ? 'red' : 'yellow',
+                  timeStr: String(ev.gameTimeDisplay || ev.gameTime || 1),
+                  nameStr: String(ev.playerName || 'Jogador'),
+                  isHome,
+                  ownGoal: isOwn
+                };
+              }).filter(Boolean);
+              data = {
+                header: {
+                  teams: [
+                    { score: g.homeCompetitor?.score, penScore: g.homeCompetitor?.penaltyScore },
+                    { score: g.awayCompetitor?.score, penScore: g.awayCompetitor?.penaltyScore }
+                  ],
+                  status: {
+                    finished: g.statusGroup === 4,
+                    ongoing: g.statusGroup === 3,
+                    liveTime: { short: g.gameTimeDisplay ? `${g.gameTimeDisplay}'` : '' }
+                  }
+                },
+                content: { matchFacts: { events: { events: mappedEvents } } }
+              };
+            }
+          }
+        } catch {}
+      }
+
+      if (!data) return;
       const details: any[] = [];
       const timelineEvents: any[] = [];
 
@@ -15400,13 +15710,13 @@ export function initRadioRuntime() {
       ]);
 
       let allLeagues: any[] = [];
-      if (resDaily.status === 'fulfilled' && resDaily.value.ok) {
+      if (resDaily.status === 'fulfilled' && resDaily.value.ok && (resDaily.value.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
         try {
           const d = await resDaily.value.json();
           if (d && Array.isArray(d.leagues)) allLeagues.push(...d.leagues);
         } catch {}
       }
-      if (resOngoing.status === 'fulfilled' && resOngoing.value.ok) {
+      if (resOngoing.status === 'fulfilled' && resOngoing.value.ok && (resOngoing.value.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
         try {
           const d = await resOngoing.value.json();
           if (d && Array.isArray(d.leagues)) {
@@ -15426,11 +15736,106 @@ export function initRadioRuntime() {
         } catch {}
       }
 
+      // Fallback CORS direto em tempo real para 365scores + ESPN Soccer (funciona em Vercel estático e se /api/fotmob estiver indisponível)
+      if (allLeagues.length === 0) {
+        try {
+          const brParts = hojeBR.split('-');
+          const brDateSlash = brParts.length === 3 ? `${brParts[2]}/${brParts[1]}/${brParts[0]}` : '';
+          const url365 = `https://webws.365scores.com/web/games/allscores/?appTypeId=5&langId=31&timezoneName=America/Sao_Paulo&userCountryId=21&sports=1&startDate=${encodeURIComponent(brDateSlash)}&endDate=${encodeURIComponent(brDateSlash)}`;
+          const [r365, rEspn] = await Promise.allSettled([
+            fetch(url365),
+            fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${todayYMD}`)
+          ]);
+          const lgMap = new Map<string, any>();
+          if (r365.status === 'fulfilled' && r365.value.ok) {
+            const d365: any = await r365.value.json();
+            const rawGames: any[] = Array.isArray(d365?.games) ? d365.games.filter((g: any) => g && g.sportId === 1) : [];
+            for (const g of rawGames) {
+              const stRaw = String(g.statusText || '').trim();
+              const shortRaw = String(g.shortStatusText || '').trim();
+              const isCancelled = g.statusGroup === 5 || g.statusGroup === 6 ||
+                /^ir$/i.test(stRaw) || /^ir$/i.test(shortRaw) ||
+                /adiado|cancelado|suspenso|interrompido|interrupted|abandonado|abandoned/i.test(`${stRaw} ${shortRaw}`);
+              if (isCancelled) continue;
+              const isOngoing = g.statusGroup === 3;
+              const isFinished = g.statusGroup === 4;
+              const compId = String(g.competitionId || g.competitionDisplayName || '0');
+              const compName = String(g.competitionDisplayName || 'Futebol').trim();
+              if (!lgMap.has(compId)) {
+                lgMap.set(compId, { id: Number(g.competitionId) || 0, name: compName, matches: [] });
+              }
+              const hComp = g.homeCompetitor || {};
+              const aComp = g.awayCompetitor || {};
+              const isIntervalo = /intervalo|int\b|ht\b/i.test(stRaw);
+              const gTimeDisp = String(g.gameTimeDisplay || '').trim();
+              const liveShort = isIntervalo ? 'INT' : (gTimeDisp ? (gTimeDisp.includes("'") ? gTimeDisp : `${gTimeDisp}'`) : (stRaw || 'AO VIVO'));
+              const channelsList = Array.isArray(g.tvNetworks) ? g.tvNetworks.map((t: any) => ({ name: String(t?.name || '').trim() })).filter((t: any) => t.name) : [];
+              lgMap.get(compId).matches.push({
+                id: g.id,
+                time: g.startTime,
+                timeTS: g.startTime ? new Date(g.startTime).getTime() : Date.now(),
+                channels: channelsList,
+                home: {
+                  id: hComp.id || 0,
+                  name: String(hComp.name || 'Mandante').trim(),
+                  score: hComp.score !== undefined && hComp.score !== null && Number(hComp.score) >= 0 ? Number(hComp.score) : 0,
+                  logo: hComp.id ? `https://imagecache.365scores.com/image/upload/f_png,w_64,h_64,c_limit,q_auto:eco,dpr_2,d_Competitors:default1.png/v1/Competitors/${hComp.id}` : ''
+                },
+                away: {
+                  id: aComp.id || 0,
+                  name: String(aComp.name || 'Visitante').trim(),
+                  score: aComp.score !== undefined && aComp.score !== null && Number(aComp.score) >= 0 ? Number(aComp.score) : 0,
+                  logo: aComp.id ? `https://imagecache.365scores.com/image/upload/f_png,w_64,h_64,c_limit,q_auto:eco,dpr_2,d_Competitors:default1.png/v1/Competitors/${aComp.id}` : ''
+                },
+                status: {
+                  utcTime: g.startTime,
+                  started: isOngoing || isFinished,
+                  finished: isFinished,
+                  ongoing: isOngoing,
+                  cancelled: false,
+                  liveTime: { short: isOngoing ? liveShort : (isFinished ? 'FIM' : ''), long: isOngoing ? (stRaw || liveShort) : '' },
+                  reason: { short: isFinished ? 'FT' : '' }
+                }
+              });
+            }
+          }
+          if (lgMap.size === 0 && rEspn.status === 'fulfilled' && rEspn.value.ok) {
+            const dEspn: any = await rEspn.value.json();
+            const evs: any[] = Array.isArray(dEspn?.events) ? dEspn.events : [];
+            for (const ev of evs) {
+              const comp = ev.competitions?.[0];
+              const h = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+              const a = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+              if (!h || !a) continue;
+              const lgName = ev.league?.name || ev.season?.slug || 'Futebol';
+              const st = ev.status?.type?.state || 'pre';
+              if (!lgMap.has(lgName)) lgMap.set(lgName, { id: ev.league?.id || lgName, name: lgName, matches: [] });
+              lgMap.get(lgName).matches.push({
+                id: ev.id,
+                time: ev.date,
+                timeTS: ev.date ? new Date(ev.date).getTime() : Date.now(),
+                home: { id: h.id, name: h.team?.displayName || 'Mandante', score: Number(h.score || 0), logo: h.team?.logo || '' },
+                away: { id: a.id, name: a.team?.displayName || 'Visitante', score: Number(a.score || 0), logo: a.team?.logo || '' },
+                status: {
+                  utcTime: ev.date,
+                  started: st !== 'pre',
+                  finished: st === 'post',
+                  ongoing: st === 'in',
+                  cancelled: false,
+                  liveTime: { short: ev.status?.displayClock || ev.status?.type?.shortDetail || '', long: ev.status?.type?.detail || '' }
+                }
+              });
+            }
+          }
+          allLeagues.push(...Array.from(lgMap.values()));
+        } catch {}
+      }
+
       // Puxa diretamente a Programação de Futebol na TV oficial exclusivamente via FotMob (FotMob TV Guide BR: https://www.fotmob.com/pt-BR/tv-guide/br?sort=time)
       let fotmobTvData: any = null;
       try {
         const tvRes = await fetch('/api/fotmob/tvguide');
-        if (tvRes.ok) {
+        if (tvRes.ok && (tvRes.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
           fotmobTvData = await tvRes.json();
         }
       } catch {}
@@ -16782,11 +17187,10 @@ export function initRadioRuntime() {
       const catLabel = filme.category === 'serie' ? 'Série' : (filme.category === 'desenho' || filme.category === 'anime' ? 'Desenho' : 'Filme');
       const catBg = filme.category === 'serie' ? '#8b5cf6' : (filme.category === 'desenho' || filme.category === 'anime' ? '#f59e0b' : 'var(--blue)');
 
-      const posterSrc = filme.poster && filme.poster.startsWith('http')
-        ? `/api/image-proxy?url=${encodeURIComponent(filme.poster)}&title=${encodeURIComponent(filme.title || '')}&cat=${encodeURIComponent(catLabel)}`
-        : (filme.poster || `/api/image-proxy?url=https://redecanais.tr/imgs-videos/Filmes/poster.jpg&title=${encodeURIComponent(filme.title || '')}&cat=${encodeURIComponent(catLabel)}`);
-
-      const svgFallbackUri = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600" viewBox="0 0 400 600"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0a1931"/><stop offset="50%" stop-color="#002776"/><stop offset="100%" stop-color="#050b18"/></linearGradient></defs><rect width="400" height="600" fill="url(#bg)"/><rect x="16" y="16" width="368" height="568" rx="16" fill="none" stroke="rgba(255,223,0,0.35)" stroke-width="2"/><circle cx="200" cy="210" r="52" fill="rgba(255,223,0,0.12)" stroke="#ffdf00" stroke-width="2.5"/><polygon points="188,186 188,234 226,210" fill="#ffdf00"/><text x="200" y="340" text-anchor="middle" fill="#ffffff" font-family="Arial,sans-serif" font-weight="900" font-size="22">${(filme.title || 'FILME HD').replace(/[<>&"']/g, '').slice(0, 22)}</text><text x="200" y="535" text-anchor="middle" fill="#00e676" font-family="Arial,sans-serif" font-weight="800" font-size="13" letter-spacing="2">CINE BRASIL LÍDER HD</text></svg>`)}`;
+      const posterSrc = resolvePosterDisplayUrl(filme.poster || '', filme.title || '', catLabel);
+      const escFTitle = (filme.title || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+      const escFCat = (catLabel || '').replace(/'/g, "\\'");
+      const escFRawPoster = (filme.poster || '').replace(/'/g, "\\'");
 
       return `
         <div class="filme-card">
@@ -16794,7 +17198,7 @@ export function initRadioRuntime() {
             <span style="position:absolute; top:8px; left:8px; background:${catBg}; color:#fff; font-size:10px; font-weight:900; padding:2px 8px; border-radius:6px; text-transform:uppercase; z-index:3; box-shadow:0 2px 6px rgba(0,0,0,0.4);">${catLabel}</span>
             <span class="filme-badge-quality">${filme.quality || 'HD'}</span>
             <span class="filme-badge-audio">${filme.audio || 'Dublado'}</span>
-            <img src="${posterSrc}" alt="${escapedTitle}" class="filme-poster-img" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${svgFallbackUri}';" />
+            <img src="${posterSrc}" alt="${escapedTitle}" class="filme-poster-img" loading="lazy" referrerpolicy="no-referrer" onerror="window.handlePosterImgError && window.handlePosterImgError(this, '${escFTitle}', '${escFCat}', '${escFRawPoster}');" />
             <div class="filme-overlay-play">
               <div class="filme-play-icon"><i class="fa-solid fa-play"></i></div>
             </div>
@@ -17021,15 +17425,16 @@ export function initRadioRuntime() {
     cardEl.setAttribute('data-destaque-id', targetCardId);
 
     const escapedTitle = (destaque.titulo || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const escapedCat = (destaque.categoriaLabel || '').replace(/'/g, "\\'");
+    const escapedRawPoster = (destaque.poster || '').replace(/'/g, "\\'");
     const escapedEmbed = (destaque.embedUrl || destaque.url || 'https://redecanais.by/').replace(/'/g, "\\'");
     const escapedUrl = (destaque.url || 'https://redecanais.by/').replace(/'/g, "\\'");
-    const proxiedHomePoster = `/api/image-proxy?url=${encodeURIComponent(destaque.poster || '')}&title=${encodeURIComponent(destaque.titulo)}&cat=${encodeURIComponent(destaque.categoriaLabel)}`;
-    const svgHomeFallback = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="440" viewBox="0 0 300 440"><rect width="300" height="440" rx="14" fill="#0f172a"/><text x="150" y="210" font-family="sans-serif" font-size="20" font-weight="bold" fill="#ffd700" text-anchor="middle">${(destaque.titulo || 'SAIMO TV').slice(0, 18)}</text><text x="150" y="245" font-family="sans-serif" font-size="14" fill="#e2e8f0" text-anchor="middle">${destaque.categoriaLabel || 'Destaque'}</text></svg>`)}`;
+    const proxiedHomePoster = resolvePosterDisplayUrl(destaque.poster || '', destaque.titulo, destaque.categoriaLabel);
 
     cardEl.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:16px; align-items:center; justify-content:center; text-align:center; margin:0 auto; width:100%; max-width:680px;">
-        <div style="position:relative; width:150px; min-width:150px; height:220px; border-radius:14px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,0.25); border:2.5px solid ${destaque.categoriaCor}; flex-shrink:0; margin:0 auto;">
-          <img src="${proxiedHomePoster}" alt="${escapedTitle}" style="width:100%; height:100%; object-fit:cover;" onerror="this.onerror=null; this.src='${svgHomeFallback}';" />
+        <div style="position:relative; width:150px; min-width:150px; height:220px; border-radius:14px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,0.18); border:2.5px solid ${destaque.categoriaCor}; flex-shrink:0; margin:0 auto; background:rgba(0,39,118,0.08);">
+          <img src="${proxiedHomePoster}" referrerpolicy="no-referrer" alt="${escapedTitle}" style="width:100%; height:100%; object-fit:cover; display:block;" onerror="window.handlePosterImgError && window.handlePosterImgError(this, '${escapedTitle}', '${escapedCat}', '${escapedRawPoster}');" />
           <span style="position:absolute; top:8px; left:8px; background:${destaque.categoriaCor}; color:#ffffff; font-size:10px; font-weight:900; padding:3px 8px; border-radius:6px; text-transform:uppercase; box-shadow:0 2px 6px rgba(0,0,0,0.4);">
             ${destaque.categoriaLabel}
           </span>
