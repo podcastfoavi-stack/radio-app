@@ -112,7 +112,7 @@ export default function As100MaisSection() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <img
-                src={activeTrack.capa}
+                src={activeTrack.capa || undefined}
                 alt={activeTrack.album}
                 style={{ width: '48px', height: '48px', borderRadius: '8px', objectFit: 'cover', border: '2px solid rgba(255,255,255,0.4)' }}
                 onError={(e) => {
@@ -223,7 +223,7 @@ export default function As100MaisSection() {
                   onClick={() => togglePlayTrack(track)}
                 >
                   <img
-                    src={track.capa}
+                    src={track.capa || undefined}
                     alt={track.album}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     onError={(e) => {

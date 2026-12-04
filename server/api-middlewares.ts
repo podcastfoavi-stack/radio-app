@@ -1035,88 +1035,269 @@ export function registerFotmobAndMediaProxy(middlewares: any) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.setHeader('Access-Control-Allow-Origin', '*');
 
+          const cachedEbc = apiResponseCache.get('ebc_noticias_v2');
+          if (cachedEbc && Date.now() - cachedEbc.ts < 5 * 60 * 1000) {
+            res.end(cachedEbc.body);
+            return;
+          }
+
+          const decodeEbcEntities = (s: string) => (s || '')
+            .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+            .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
+            .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
+            .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+          const isPhotoCreditOrJunk = (txt: string) => {
+            if (!txt || txt.length < 22) return true;
+            if (/\/(?:ag[êe]ncia brasil|ebc|reuters|afp|ap|getty|arquivo|divulga[çc][ãa]o|foto)\b/i.test(txt)) return true;
+            if (/^(?:leia mais|ouvir|baixar|saiba mais|foto:|cr[ée]dito:|imagem:)/i.test(txt)) return true;
+            if (txt.split(/\s+/).length < 4) return true;
+            return false;
+          };
+
           const fallbackEbc = [
             { id: 'ebc_1', title: 'Fim da escala 6x1 volta ao debate no Senado nesta semana com votação agendada', link: 'https://agenciabrasil.ebc.com.br/radioagencia-nacional' },
             { id: 'ebc_2', title: 'Técnicos do TSE concluem análise e não encontram irregularidades em canais oficiais', link: 'https://agenciabrasil.ebc.com.br/radioagencia-nacional' },
             { id: 'ebc_3', title: 'Forças federais e estaduais intensificam ações contra queimadas na região amazônica', link: 'https://agenciabrasil.ebc.com.br/radioagencia-nacional' },
-            { id: 'ebc_4', title: 'Com vitória em clássico, líderes avançam e mantêm disputa acirrada no topo do campeonato', link: 'https://agenciabrasil.ebc.com.br/radioagencia-nacional' },
-            { id: 'ebc_5', title: 'Programas de saúde e assistência respiratória são reforçados em capitais do país', link: 'https://agenciabrasil.ebc.com.br/radioagencia-nacional' },
-            { id: 'ebc_6', title: 'Radioagência Nacional: Ministério da Educação amplia vagas em cursos técnicos e profissionalizantes pelo país', link: 'https://agenciabrasil.ebc.com.br/radioagencia-nacional' },
-            { id: 'ebc_7', title: 'Radioagência Nacional: Banco Central divulga boletim Focus com novas projeções para inflação e PIB', link: 'https://agenciabrasil.ebc.com.br/radioagencia-nacional' }
+            { id: 'ebc_4', title: 'Programas de saúde e assistência respiratória são reforçados em capitais do país', link: 'https://agenciabrasil.ebc.com.br/radioagencia-nacional' }
           ];
 
           try {
-            const titles: any[] = [];
+            const titles: Array<{ id: string; title: string; link: string; pubMs: number }> = [];
             const seen = new Set<string>();
-            const urlsToTry = [
-              'https://agenciabrasil.ebc.com.br/radioagencia-nacional/ultimas',
-              'https://agenciabrasil.ebc.com.br/radioagencia-nacional'
-            ];
 
-            for (const targetUrl of urlsToTry) {
-              try {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 5500);
-                const resp = await fetch(targetUrl, {
-                  signal: controller.signal,
-                  headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
-                });
-                clearTimeout(timeoutId);
-                if (resp.ok) {
-                  const html = await resp.text();
-                  const regex = /<a[^>]*href="([^"]*\/radioagencia-nacional\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-                  let m;
-                  while ((m = regex.exec(html)) && titles.length < 24) {
-                    const rawT = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-                    if (rawT && rawT.length > 22 && !/^(leia mais|ouvir|baixar|saiba mais)$/i.test(rawT) && !seen.has(rawT)) {
-                      seen.add(rawT);
-                      titles.push({
-                        id: `ebc_${titles.length + 1}`,
-                        title: rawT,
-                        link: m[1].startsWith('http') ? m[1] : 'https://agenciabrasil.ebc.com.br' + m[1]
-                      });
+            // 1) RSS oficial da Agência Brasil (com data de publicação real e títulos limpos sem crédito de foto)
+            try {
+              const rssResp = await fetch('https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml', {
+                signal: AbortSignal.timeout(5500),
+                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+              });
+              if (rssResp.ok) {
+                const xml = await rssResp.text();
+                const itemMatches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)];
+                for (const im of itemMatches) {
+                  const tM = im[1].match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+                  const lM = im[1].match(/<link>([\s\S]*?)<\/link>/i);
+                  const dM = im[1].match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+                  const t = decodeEbcEntities(tM ? tM[1] : '');
+                  const l = (lM ? lM[1] : '').replace(/\s+/g, '').trim();
+                  const pubMs = dM ? Date.parse(dM[1].trim()) : 0;
+                  if (!isPhotoCreditOrJunk(t) && !seen.has(t.toLowerCase())) {
+                    seen.add(t.toLowerCase());
+                    titles.push({
+                      id: `ebc_${titles.length + 1}`,
+                      title: t,
+                      link: l || 'https://agenciabrasil.ebc.com.br/ultimas',
+                      pubMs: isNaN(pubMs) ? 0 : pubMs
+                    });
+                  }
+                  if (titles.length >= 24) break;
+                }
+              }
+            } catch {}
+
+            // 2) Complementar com manchetes da Radioagência Nacional filtrando créditos de fotógrafo
+            if (titles.length < 10) {
+              for (const targetUrl of [
+                'https://agenciabrasil.ebc.com.br/radioagencia-nacional/ultimas',
+                'https://agenciabrasil.ebc.com.br/radioagencia-nacional'
+              ]) {
+                try {
+                  const resp = await fetch(targetUrl, {
+                    signal: AbortSignal.timeout(5000),
+                    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+                  });
+                  if (resp.ok) {
+                    const html = await resp.text();
+                    const regex = /<a[^>]*href="([^"]*\/radioagencia-nacional\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+                    let m;
+                    while ((m = regex.exec(html)) && titles.length < 24) {
+                      if (/<img\b/i.test(m[2])) continue;
+                      const rawT = decodeEbcEntities(m[2]);
+                      if (!isPhotoCreditOrJunk(rawT) && !seen.has(rawT.toLowerCase())) {
+                        seen.add(rawT.toLowerCase());
+                        titles.push({
+                          id: `ebc_${titles.length + 1}`,
+                          title: rawT,
+                          link: m[1].startsWith('http') ? m[1] : 'https://agenciabrasil.ebc.com.br' + m[1],
+                          pubMs: 0
+                        });
+                      }
                     }
                   }
-                }
-              } catch {}
-            }
-
-            if (titles.length < 8) {
-              try {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 5500);
-                const rssResp = await fetch('https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml', {
-                  signal: controller.signal,
-                  headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-                });
-                clearTimeout(timeoutId);
-                if (rssResp.ok) {
-                  const xml = await rssResp.text();
-                  const itemRegex = /<item>[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>[\s\S]*?<link>([\s\S]*?)<\/link>[\s\S]*?<\/item>/gi;
-                  let im;
-                  while ((im = itemRegex.exec(xml)) && titles.length < 24) {
-                    const t = im[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-                    const l = im[2].replace(/\s+/g, '').trim();
-                    if (t && t.length > 18 && !seen.has(t)) {
-                      seen.add(t);
-                      titles.push({
-                        id: `ebc_${titles.length + 1}`,
-                        title: t,
-                        link: l || 'https://agenciabrasil.ebc.com.br/radioagencia-nacional'
-                      });
-                    }
-                  }
-                }
-              } catch {}
+                } catch {}
+              }
             }
 
             if (titles.length > 0) {
-              res.end(JSON.stringify(titles));
+              titles.sort((a, b) => (b.pubMs || 0) - (a.pubMs || 0));
+              const bodyStr = JSON.stringify(titles.map(({ pubMs: _p, ...rest }) => rest));
+              apiResponseCache.set('ebc_noticias_v2', { body: bodyStr, ts: Date.now() });
+              res.end(bodyStr);
               return;
             }
           } catch {}
 
           res.end(JSON.stringify(fallbackEbc));
+          return;
+        }
+
+        // Notícias de Hoje / Mais Atualizadas (agregador RSS em tempo real filtrado para hoje em Brasília)
+        if (req.url && req.url.startsWith('/api/noticias/hoje')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+
+          const cachedToday = apiResponseCache.get('noticias_hoje_rss_v1');
+          if (cachedToday && Date.now() - cachedToday.ts < 4 * 60 * 1000) {
+            res.end(cachedToday.body);
+            return;
+          }
+
+          const decodeRssText = (s: string) => (s || '')
+            .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+            .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
+            .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'")
+            .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+          const nowMs = Date.now();
+          const todaySpStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(nowMs));
+          const maxAgeMs = 36 * 60 * 60 * 1000;
+
+          const feedSources = [
+            { portal: 'Google News', url: 'https://news.google.com/rss?hl=pt-BR&gl=BR&ceid=BR:pt-419', isGoogle: true },
+            { portal: 'Brasil Hoje', url: 'https://news.google.com/rss/search?q=Brasil+when:1d&hl=pt-BR&gl=BR&ceid=BR:pt-419', isGoogle: true },
+            { portal: 'G1', url: 'https://g1.globo.com/rss/g1/', isGoogle: false },
+            { portal: 'CNN Brasil', url: 'https://www.cnnbrasil.com.br/feed/', isGoogle: false },
+            { portal: 'UOL', url: 'https://rss.uol.com.br/feed/noticias.xml', isGoogle: false },
+            { portal: 'Agência Brasil', url: 'https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml', isGoogle: false },
+            { portal: 'BBC Brasil', url: 'https://feeds.bbci.co.uk/portuguese/rss.xml', isGoogle: false },
+            { portal: 'Poder360', url: 'https://www.poder360.com.br/poder-hoje/feed/', isGoogle: false }
+          ];
+
+          const allEntries: Array<{
+            id: string;
+            portal: string;
+            title: string;
+            link: string;
+            hora: string;
+            data: string;
+            pubMs: number;
+            isToday: boolean;
+          }> = [];
+          const seenNorm = new Set<string>();
+
+          await Promise.allSettled(
+            feedSources.map(async (src) => {
+              try {
+                const resp = await fetch(src.url, {
+                  signal: AbortSignal.timeout(5500),
+                  headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+                });
+                if (!resp.ok) return;
+                const xml = await resp.text();
+                const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)];
+                for (const it of items.slice(0, 12)) {
+                  const block = it[1];
+                  const tM = block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+                  const lM = block.match(/<link>([\s\S]*?)<\/link>/i);
+                  const dM = block.match(/<(?:pubDate|dc:date|published|updated)>([\s\S]*?)<\/(?:pubDate|dc:date|published|updated)>/i);
+                  const sourceM = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+
+                  let rawTitle = decodeRssText(tM ? tM[1] : '');
+                  let portalName = src.portal;
+
+                  if (src.isGoogle) {
+                    const gSource = decodeRssText(sourceM ? sourceM[1] : '');
+                    const dashIdx = rawTitle.lastIndexOf(' - ');
+                    if (dashIdx > 15) {
+                      const tail = rawTitle.slice(dashIdx + 3).trim();
+                      if (tail && tail.length <= 36) {
+                        portalName = gSource || tail;
+                        rawTitle = rawTitle.slice(0, dashIdx).trim();
+                      }
+                    } else if (gSource) {
+                      portalName = gSource;
+                    }
+                  }
+
+                  if (!rawTitle || rawTitle.length < 22) continue;
+                  if (/\/(?:ag[êe]ncia brasil|ebc|reuters|afp|ap|foto)\b/i.test(rawTitle)) continue;
+                  if (/^(?:poder hoje:|assista ao|ou[çc]a:|ao vivo:)/i.test(rawTitle) && rawTitle.length < 32) continue;
+
+                  const rawDateStr = dM ? dM[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim() : '';
+                  const parsedMs = rawDateStr ? Date.parse(rawDateStr) : 0;
+                  const pubMs = !isNaN(parsedMs) && parsedMs > 0 ? parsedMs : 0;
+
+                  // Mantém somente notícias recentes (últimas 36h) quando houver data publicada
+                  if (pubMs > 0 && nowMs - pubMs > maxAgeMs) continue;
+
+                  let itemSpYmd = '';
+                  let hora = '';
+                  let data = '';
+                  if (pubMs > 0) {
+                    const dtObj = new Date(pubMs);
+                    itemSpYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(dtObj);
+                    hora = new Intl.DateTimeFormat('pt-BR', {
+                      timeZone: 'America/Sao_Paulo',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false
+                    }).format(dtObj);
+                    data = new Intl.DateTimeFormat('pt-BR', {
+                      timeZone: 'America/Sao_Paulo',
+                      day: '2-digit',
+                      month: '2-digit'
+                    }).format(dtObj);
+                  }
+
+                  const normKey = rawTitle
+                    .toLowerCase()
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/[^a-z0-9]/g, '')
+                    .slice(0, 64);
+
+                  if (!normKey || seenNorm.has(normKey)) continue;
+                  seenNorm.add(normKey);
+
+                  const link = (lM ? lM[1] : '').replace(/<!\[CDATA\[|\]\]>/g, '').trim();
+                  allEntries.push({
+                    id: `hoje_${allEntries.length + 1}`,
+                    portal: portalName,
+                    title: rawTitle,
+                    link: link || 'https://news.google.com/',
+                    hora,
+                    data,
+                    pubMs,
+                    isToday: itemSpYmd === todaySpStr
+                  });
+                }
+              } catch {}
+            })
+          );
+
+          // Prioriza estritamente notícias de HOJE em Brasília, depois ordena da mais recente para a mais antiga
+          const todayOnly = allEntries.filter(e => e.isToday);
+          const finalPool = (todayOnly.length >= 8 ? todayOnly : allEntries)
+            .sort((a, b) => {
+              if (a.isToday !== b.isToday) return a.isToday ? -1 : 1;
+              return (b.pubMs || 0) - (a.pubMs || 0);
+            })
+            .slice(0, 36);
+
+          const bodyStr = JSON.stringify({
+            date: todaySpStr,
+            count: finalPool.length,
+            todayCount: todayOnly.length,
+            items: finalPool
+          });
+
+          if (finalPool.length > 0) {
+            apiResponseCache.set('noticias_hoje_rss_v1', { body: bodyStr, ts: Date.now() });
+          }
+          res.end(bodyStr);
           return;
         }
 
@@ -1244,8 +1425,8 @@ export function registerFotmobAndMediaProxy(middlewares: any) {
           } catch {}
 
           let poolItems: any[] = [];
-          const cachedPool = apiResponseCache.get('radioagencia_live_pool_v2');
-          if (cachedPool && Date.now() - cachedPool.ts < 20 * 60 * 1000) {
+          const cachedPool = apiResponseCache.get('radioagencia_live_pool_v5');
+          if (cachedPool && Date.now() - cachedPool.ts < 5 * 60 * 1000) {
             try { poolItems = JSON.parse(cachedPool.body); } catch {}
           }
 
@@ -1269,17 +1450,28 @@ export function registerFotmobAndMediaProxy(middlewares: any) {
                 }> = [];
                 const seenMp3 = new Set<string>();
 
-                for (let i = 1; i < chunks.length && candidates.length < 14; i++) {
-                  const prev = chunks[i - 1].slice(-1400);
-                  const nxt = chunks[i].slice(0, 1400);
-                  const srcM = nxt.match(/data-source="([^"]+\.mp3[^"]*)"/i);
-                  const titleM = nxt.match(/data-title="([^"]+)"/i);
-                  const permM = nxt.match(/data-permalink="([^"]+)"/i);
+                for (let i = 1; i < chunks.length && candidates.length < 16; i++) {
+                  const prev = chunks[i - 1].slice(-1600);
+                  const btnClose = chunks[i].slice(0, 650);
+                  const srcM = btnClose.match(/data-source="([^"]+\.mp3[^"]*)"/i);
+                  const permM = btnClose.match(/data-permalink="([^"]+\.mp3[^"]*)"/i);
+                  const ebcNearM = prev.slice(-420).match(/(https?:\/\/audios\.ebc\.com\.br\/[^"'\s?]+\.mp3)/i);
+                  const titleM = btnClose.match(/data-title="([^"]+)"/i);
                   const hrefM = prev.match(/<a[^>]+href="(\/radioagencia-nacional\/[^"]+\/audio\/[^"]+)"/i);
                   const hmsM = prev.match(/hms-format-m-ss">([^<]+)</i);
                   const dataM = prev.match(/class="data"[^>]*>([\s\S]*?)<\/span>/i);
 
-                  const mp3Url = srcM?.[1]?.trim() || '';
+                  const rawSrc = (srcM?.[1] || '').trim().split('?')[0];
+                  const rawPerm = (permM?.[1] || '').trim().split('?')[0];
+                  const rawNear = (ebcNearM?.[1] || '').trim().split('?')[0];
+                  let mp3Url =
+                    (rawSrc.includes('audios.ebc.com.br') ? rawSrc : '') ||
+                    (rawPerm.includes('audios.ebc.com.br') ? rawPerm : '') ||
+                    rawNear ||
+                    rawSrc ||
+                    rawPerm;
+                  if (mp3Url.startsWith('//')) mp3Url = `https:${mp3Url}`;
+                  else if (mp3Url.startsWith('/')) mp3Url = `https://agenciabrasil.ebc.com.br${mp3Url}`;
                   const titulo = decodeEbc(titleM?.[1] || '');
                   if (!mp3Url || !titulo || seenMp3.has(mp3Url)) continue;
                   seenMp3.add(mp3Url);
@@ -1311,11 +1503,12 @@ export function registerFotmobAndMediaProxy(middlewares: any) {
                   });
                 }
 
-                // Enriquece os candidatos com autor e data exata da matéria oficial (100% sincronizado com o áudio)
+                // Enriquece os candidatos com autor, data e valida que o MP3 responde HTTP 200 reproduzível
                 const enriched = await Promise.allSettled(
                   candidates.slice(0, 12).map(async (item, idx) => {
                     let autor = item.autorPerm;
                     let dataFinal = item.data;
+                    let finalUrl = item.url;
                     if (item.href) {
                       try {
                         const artRes = await fetch(`https://agenciabrasil.ebc.com.br${item.href}`, {
@@ -1334,8 +1527,22 @@ export function registerFotmobAndMediaProxy(middlewares: any) {
                           if (adm) {
                             dataFinal = adm[1];
                           }
+                          if (!finalUrl.includes('audios.ebc.com.br')) {
+                            const artBtnMp3 = artHtml.match(/bottomplayer-item[^>]*data-(?:source|permalink)="([^"]*audios\.ebc\.com\.br\/[^"?]+\.mp3)/i)?.[1];
+                            if (artBtnMp3) finalUrl = artBtnMp3;
+                          }
                         }
                       } catch {}
+                    }
+                    try {
+                      const headCheck = await fetch(finalUrl, {
+                        method: 'HEAD',
+                        signal: AbortSignal.timeout(2500),
+                        headers: { 'User-Agent': 'Mozilla/5.0' }
+                      });
+                      if (!headCheck.ok) return null;
+                    } catch {
+                      return null;
                     }
                     return {
                       id: `ebc_${idx + 1}_${dataFinal}`,
@@ -1343,21 +1550,28 @@ export function registerFotmobAndMediaProxy(middlewares: any) {
                       autor,
                       duracao: item.duracao,
                       titulo: item.titulo,
-                      url: item.url,
+                      url: finalUrl,
                       data: dataFinal
                     };
                   })
                 );
 
+                const seenFinal = new Set<string>();
                 const allParsed = enriched
                   .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled' && Boolean(r.value?.url && r.value?.titulo))
-                  .map(r => r.value);
+                  .map(r => r.value)
+                  .filter(v => {
+                    if (seenFinal.has(v.url)) return false;
+                    seenFinal.add(v.url);
+                    return true;
+                  });
 
-                // Prioriza áudios de hoje e de ontem (recentes — nunca arquivo antigo)
+                // Prioriza áudios de hoje em primeiro lugar, depois ontem, mantendo sempre os mais novos no topo
+                const todayOnly = allParsed.filter(it => it.data === todayFormatted);
                 const freshOnly = allParsed.filter(it => it.data === todayFormatted || it.data === yesterdayFormatted);
-                poolItems = freshOnly.length >= 4 ? freshOnly : allParsed;
+                poolItems = todayOnly.length >= 4 ? todayOnly : (freshOnly.length >= 4 ? freshOnly : allParsed);
                 if (poolItems.length > 0) {
-                  apiResponseCache.set('radioagencia_live_pool_v2', { body: JSON.stringify(poolItems), ts: Date.now() });
+                  apiResponseCache.set('radioagencia_live_pool_v5', { body: JSON.stringify(poolItems), ts: Date.now() });
                 }
               }
             } catch {}
@@ -1367,39 +1581,39 @@ export function registerFotmobAndMediaProxy(middlewares: any) {
             poolItems = [
               {
                 id: `ebc_fb_1_${todayFormatted}`,
-                categoria: 'Esportes',
-                autor: 'Rafael Guimarães',
-                duracao: '00:01:50',
-                titulo: 'Luta contra o rebaixamento pega fogo no Brasileirão',
-                url: 'https://audios.ebc.com.br/34/34c25ba27cd4e2032441c.mp3',
-                data: yesterdayFormatted
+                categoria: 'Cultura',
+                autor: 'Carolina Pessoa',
+                duracao: '00:03:37',
+                titulo: 'Fortaleza estreia festival dedicado a curtas-metragens',
+                url: 'https://audios.ebc.com.br/f9/f96b3a6164b10fb01395e2f60529350b.mp3',
+                data: todayFormatted
               },
               {
                 id: `ebc_fb_2_${todayFormatted}`,
-                categoria: 'Economia',
-                autor: 'Rafael Guimarães',
-                duracao: '00:00:56',
-                titulo: 'Câmara aprova texto-base do projeto de ajuste fiscal do governo',
-                url: 'https://audios.ebc.com.br/dc/dcd421b2fe0ac97c91103.mp3',
-                data: yesterdayFormatted
+                categoria: 'Cultura',
+                autor: 'Tatiana Alves',
+                duracao: '00:02:09',
+                titulo: 'BioParque do Rio tem programação especial de fim de ano',
+                url: 'https://audios.ebc.com.br/ae/ae943a43042f5efdeb23d38c6cd05d7c.mp3',
+                data: todayFormatted
               },
               {
                 id: `ebc_fb_3_${todayFormatted}`,
-                categoria: 'Cultura',
-                autor: 'Radioagência Nacional',
-                duracao: '00:01:43',
-                titulo: 'Evento de afroturismo reúne lideranças mundiais no Rio de Janeiro',
-                url: 'https://audios.ebc.com.br/43/43f31d0d16cc1f57261a9.mp3',
-                data: yesterdayFormatted
+                categoria: 'Geral',
+                autor: 'Marcos Aleixo',
+                duracao: '00:02:04',
+                titulo: 'Plano Estadual de Bioeconomia do Pará completa 4 anos',
+                url: 'https://audios.ebc.com.br/99/9914c3875425577a73dba21f1ef09ac6.mp3',
+                data: todayFormatted
               },
               {
                 id: `ebc_fb_4_${todayFormatted}`,
-                categoria: 'Internacional',
-                autor: 'Radioagência Nacional',
-                duracao: '00:02:40',
-                titulo: 'Israel proíbe deputada brasileira de entrar na Palestina',
-                url: 'https://audios.ebc.com.br/ea/eaaae99fedd4c3cca31db.mp3',
-                data: yesterdayFormatted
+                categoria: 'Segurança',
+                autor: 'Priscilla Mazenotti',
+                duracao: '00:02:57',
+                titulo: 'Entenda o que muda com a Emenda da Segurança Pública',
+                url: 'https://audios.ebc.com.br/9f/9f184001fd47ec773adbb7cc304530b1.mp3',
+                data: todayFormatted
               }
             ];
           }
@@ -3338,6 +3552,47 @@ export function registerRadioMetadata(serverOrMiddlewares: any, opts?: { isServe
         }
       }
 
+      if (SCHEDULE_ENTRIES.length > 0 && scheduleCursorIdx >= 0 && scheduleTrackStartedAt > 0) {
+        const spTodayMidnight = Date.parse(`${getSpDateKey(new Date(now))}T00:00:00-03:00`);
+        let cursorMs = scheduleTrackStartedAt;
+        const reconstructed: VoxhdPlayedEntry[] = [...parsed];
+        const total = SCHEDULE_ENTRIES.length;
+        for (let step = 1; step <= 180; step++) {
+          const prevIdx = (scheduleCursorIdx - step + total * 5) % total;
+          const prevEntry = SCHEDULE_ENTRIES[prevIdx];
+          if (!prevEntry) break;
+          cursorMs -= Math.max(5, prevEntry.durationSec || 60) * 1000;
+          if (!Number.isNaN(spTodayMidnight) && cursorMs < spTodayMidnight) break;
+          if (!prevEntry.isProgram || !prevEntry.programDisplay) continue;
+          const existsSame = reconstructed.some(
+            (r) =>
+              r.isProgram &&
+              normText(r.programDisplay) === normText(prevEntry.programDisplay) &&
+              Math.abs((r.startedAtMs || 0) - cursorMs) < 10 * 60 * 1000
+          );
+          if (!existsSame) {
+            const hhmmss = new Intl.DateTimeFormat('pt-BR', {
+              timeZone: 'America/Sao_Paulo',
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+              hour12: false
+            }).format(new Date(cursorMs));
+            reconstructed.push({
+              time: hhmmss,
+              title: prevEntry.programDisplay,
+              norm: normalizeScheduleKey(prevEntry.programDisplay),
+              isProgram: true,
+              programDisplay: prevEntry.programDisplay,
+              startedAtMs: cursorMs,
+              isCurrent: false
+            });
+          }
+        }
+        reconstructed.sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
+        latestPlayedHistoryNewestFirst = reconstructed.slice(0, 40);
+      }
+
       if (newest && !newest.isProgram) {
         let blockStartIdx = chronological.length - 1;
         while (blockStartIdx > 0 && !chronological[blockStartIdx - 1].isProgram) {
@@ -4162,7 +4417,7 @@ export function registerRadioMetadata(serverOrMiddlewares: any, opts?: { isServe
             programEndsAt = now + msUntilCommercial;
           }
 
-          const playedHistorySummary = latestPlayedHistoryNewestFirst.slice(0, 10).map((row) => ({
+          const playedHistorySummary = latestPlayedHistoryNewestFirst.slice(0, 24).map((row) => ({
             time: row.time,
             label: row.isProgram ? row.programDisplay : cleanProgramName(row.title),
             type: row.isProgram ? 'program' : 'interval',
@@ -4976,60 +5231,104 @@ export function registerExternalServices(middlewares: any) {
         if (req.url && req.url.startsWith('/api/mitv/programacao')) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.setHeader('Access-Control-Allow-Origin', '*');
+
+          const mitvCacheKey = 'mitv_programacao_live_v2';
+          const mitvCached = apiResponseCache.get(mitvCacheKey);
+          if (mitvCached && Date.now() - mitvCached.ts < 2 * 60 * 1000) {
+            res.end(mitvCached.body);
+            return;
+          }
+
+          const knownMitvLogo = (name: string): string => {
+            const n = (name || '').toLowerCase();
+            if (n.includes('globo') && !n.includes('globonews')) return 'https://cdn.mitvstatic.com/channels/globo_s.jpg';
+            if (n.includes('record')) return 'https://cdn.mitvstatic.com/channels/record_s.jpg';
+            if (n.includes('sbt')) return 'https://cdn.mitvstatic.com/channels/sbt_s.jpg';
+            if (n.includes('band') && !n.includes('news') && !n.includes('sports')) return 'https://cdn.mitvstatic.com/channels/band_s.jpg';
+            if (n.includes('sportv')) return 'https://cdn.mitvstatic.com/channels/sportv_s.jpg';
+            if (n.includes('espn')) return 'https://cdn.mitvstatic.com/channels/espn_s.jpg';
+            if (n.includes('redetv')) return 'https://cdn.mitvstatic.com/channels/redetv_s.jpg';
+            if (n.includes('cultura')) return 'https://cdn.mitvstatic.com/channels/tvcultura_s.jpg';
+            return '';
+          };
+
+          const resolveMitvUrl = (u: string): string => {
+            const c = (u || '').trim();
+            if (!c) return '';
+            if (c.startsWith('//')) return `https:${c}`;
+            if (c.startsWith('/')) return `https://mi.tv${c}`;
+            return c;
+          };
+
+          const defaultProgImg = 'https://images.unsplash.com/photo-1526470608268-f674ce90ebd4?auto=format&fit=crop&w=600&q=80';
+
           try {
             const resp = await fetch('https://mi.tv/br/async/guide/all/-180', {
+              signal: AbortSignal.timeout(7000),
               headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'X-Requested-With': 'XMLHttpRequest'
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                'X-Requested-With': 'XMLHttpRequest',
+                'Referer': 'https://mi.tv/br/programacao'
               }
             });
             if (resp.ok) {
               const html = await resp.text();
-              const channelMatches = [...html.matchAll(/<div class="channel[^"]*">([\s\S]*?)<\/ul>\s*<\/div>\s*<\/div>/g)];
+              const channelBlocks = html.split(/<div class="channel[^"]*">/i).slice(1);
               const channels: any[] = [];
-              for (const m of channelMatches) {
-                const block = m[1];
-                const nameM = block.match(/<h3>([^<]+)<\/h3>/);
-                const logoM = block.match(/<img[^>]+src="([^"]+)"[^>]*class="logo"/);
+              for (const block of channelBlocks) {
+                const nameM = block.match(/<h3>([^<]+)<\/h3>/i);
+                const imgLogoTag = block.match(/<img[^>]*class="[^"]*\blogo\b[^"]*"[^>]*>/i)?.[0] || block.match(/<img[^>]+>/i)?.[0] || '';
+                const rawLogoSrc = imgLogoTag.match(/(?:data-src|src)=["']([^"']+)["']/i)?.[1] || '';
                 const channelName = nameM ? nameM[1].trim() : '';
-                let channelLogo = logoM ? logoM[1] : '';
-                if (channelLogo.startsWith('//')) channelLogo = 'https:' + channelLogo;
+                const channelLogo = resolveMitvUrl(rawLogoSrc) || knownMitvLogo(channelName);
 
-                const liMatches = [...block.matchAll(/<li\s+class="([^"]*)"[^>]*>([\s\S]*?)<\/li>/g)];
+                const liMatches = [...block.matchAll(/<li\s+class="([^"]*)"[^>]*>([\s\S]*?)<\/li>/gi)];
                 const programs: any[] = [];
+                let firstValidImage = '';
                 for (const li of liMatches) {
-                  const liClass = li[1];
-                  const liContent = li[2];
-                  const timeM = liContent.match(/<span class="time">([^<]+)<\/span>/);
-                  const titleM = liContent.match(/<span class="title">([^<]+)<\/span>/);
-                  const subM = liContent.match(/<span class="sub-title">([^<]+)<\/span>/);
-                  const synM = liContent.match(/<span class="synopsis">([^<]+)<\/span>/);
-                  const progImgM = liContent.match(/background-image:\s*url\((?:\x27|")?([^\x27"\)]+)(?:\x27|")?\)/);
-                  const progBarM = liContent.match(/width:\s*([0-9]+)%/);
+                  const liClass = li[1] || '';
+                  const liContent = li[2] || '';
+                  const timeM = liContent.match(/<span class="time">([^<]+)<\/span>/i);
+                  const titleM = liContent.match(/<span class="title">([^<]+)<\/span>/i);
+                  const subM = liContent.match(/<span class="sub-title">([^<]+)<\/span>/i);
+                  const synM = liContent.match(/<span class="synopsis">([^<]+)<\/span>/i);
+                  const progImgM =
+                    liContent.match(/background-image:\s*url\((?:['"]|&#39;|&quot;)?([^'")&]+)(?:['"]|&#39;|&quot;)?\)/i) ||
+                    liContent.match(/data-bg=["']([^"']+)["']/i) ||
+                    liContent.match(/<img[^>]+class="[^"]*program[^"]*"[^>]+(?:data-src|src)=["']([^"']+)["']/i);
+                  const progBarM = liContent.match(/width:\s*([0-9]+)%/i);
 
                   if (titleM) {
+                    const imgResolved = resolveMitvUrl(progImgM?.[1] || '');
+                    if (imgResolved && !firstValidImage) firstValidImage = imgResolved;
                     programs.push({
                       time: timeM ? timeM[1].trim() : '',
                       title: titleM[1].trim(),
                       category: subM ? subM[1].trim() : '',
                       synopsis: synM ? synM[1].trim() : '',
-                      image: progImgM ? progImgM[1] : '',
+                      image: imgResolved,
                       progress: progBarM ? parseInt(progBarM[1], 10) : 0,
                       isOngoing: liClass.includes('ongoing'),
-                      isLive: liContent.includes('class="vivo"')
+                      isLive: liContent.includes('class="vivo"') || /ic_vivo/i.test(liContent)
                     });
                   }
                 }
                 if (channelName && programs.length > 0) {
+                  const topPrograms = programs.slice(0, 4).map((p) => ({
+                    ...p,
+                    image: p.image || firstValidImage || channelLogo || defaultProgImg
+                  }));
                   channels.push({
                     name: channelName,
                     logo: channelLogo,
-                    programs: programs.slice(0, 4)
+                    programs: topPrograms
                   });
                 }
               }
               if (channels.length > 0) {
-                res.end(JSON.stringify(channels));
+                const payload = JSON.stringify(channels);
+                apiResponseCache.set(mitvCacheKey, { body: payload, ts: Date.now() });
+                res.end(payload);
                 return;
               }
             }
@@ -9748,16 +10047,29 @@ export function registerExternalServices(middlewares: any) {
           return;
         }
 
-        // Timeline contínua 24h para a playlist de vídeos da página Início
+        // Timeline contínua 24h para as 3 playlists em sequência da página Início
         if (req.url && req.url.startsWith('/api/youtube/playlist-timeline')) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
           res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
           const urlObj = new URL(req.url, 'http://localhost');
-          const playlistId = urlObj.searchParams.get('list') || 'PLAa6FVEkbZ4pmsTqCqKWZgj4zPagFbU-8';
-          const anchorVideoId = urlObj.searchParams.get('anchor') || 'oirggaMwVFo';
-          const cacheKey = `yt_timeline_${playlistId}`;
+          const defaultLists = [
+            'PL0fnVLC14IwwrqxmluAw6lzW6XF7hNVKf',
+            'PLI4c3uchCI7UQxnvjwpN-bfXcyg3M6fKh',
+            'PL0NPylh1s2DKzOFgk_cDW-ay-ClxnppW-'
+          ];
+          const defaultAnchors = ['k6M5C-oKw9k', '0habxsuXW4g', 's1ysoohV_zA'];
+          const rawLists = urlObj.searchParams.get('lists') || urlObj.searchParams.get('list') || '';
+          const rawAnchors = urlObj.searchParams.get('anchors') || urlObj.searchParams.get('anchor') || '';
+          const playlistIds = rawLists
+            ? rawLists.split(',').map(s => s.trim()).filter(Boolean)
+            : defaultLists;
+          const anchors = rawAnchors
+            ? rawAnchors.split(',').map(s => s.trim())
+            : defaultAnchors;
+
+          const cacheKey = `yt_timeline_v3_${playlistIds.join('_')}_${anchors.join('_')}`;
           const cached = apiResponseCache.get(cacheKey);
           const EPOCH_START_SEC = 1700000000;
 
@@ -9769,51 +10081,64 @@ export function registerExternalServices(middlewares: any) {
             } catch {}
           }
 
-          let videos: Array<{ videoId: string; title: string; durationSec: number }> = [];
-          try {
-            const rssResp = await fetch(`https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(playlistId)}`, {
-              signal: AbortSignal.timeout(5500),
-              headers: { 'User-Agent': 'Mozilla/5.0' }
-            });
-            if (rssResp.ok) {
-              const xml = await rssResp.text();
-              const entryRe = /<entry>([\s\S]*?)<\/entry>/gi;
-              let em: RegExpExecArray | null;
-              while ((em = entryRe.exec(xml)) !== null) {
-                const block = em[1];
-                const vidM = block.match(/<yt:videoId>([^<]+)<\/yt:videoId>/i);
-                const titleM = block.match(/<title>([^<]*)<\/title>/i);
-                if (vidM && vidM[1]) {
-                  videos.push({
-                    videoId: vidM[1].trim(),
-                    title: titleM ? decodeHtmlEntities(titleM[1].trim()) : 'Brasil Líder TV',
-                    durationSec: 240
-                  });
+          const fetchSinglePlaylist = async (plId: string, anchorId: string) => {
+            const listVideos: Array<{ videoId: string; title: string; durationSec: number }> = [];
+            try {
+              const rssResp = await fetch(`https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(plId)}`, {
+                signal: AbortSignal.timeout(5500),
+                headers: { 'User-Agent': 'Mozilla/5.0' }
+              });
+              if (rssResp.ok) {
+                const xml = await rssResp.text();
+                const entryRe = /<entry>([\s\S]*?)<\/entry>/gi;
+                let em: RegExpExecArray | null;
+                while ((em = entryRe.exec(xml)) !== null) {
+                  const block = em[1];
+                  const vidM = block.match(/<yt:videoId>([^<]+)<\/yt:videoId>/i);
+                  const titleM = block.match(/<title>([^<]*)<\/title>/i);
+                  if (vidM && vidM[1]) {
+                    listVideos.push({
+                      videoId: vidM[1].trim(),
+                      title: titleM ? decodeHtmlEntities(titleM[1].trim()) : 'Brasil Líder TV',
+                      durationSec: 240
+                    });
+                  }
                 }
               }
+            } catch {}
+            if (listVideos.length > 0 && anchorId) {
+              const anchorIdx = listVideos.findIndex((v) => v.videoId === anchorId);
+              if (anchorIdx > 0) {
+                return [...listVideos.slice(anchorIdx), ...listVideos.slice(0, anchorIdx)];
+              }
             }
-          } catch {}
+            return listVideos;
+          };
+
+          const playlistResults = await Promise.all(
+            playlistIds.map((plId, idx) => fetchSinglePlaylist(plId, anchors[idx] || ''))
+          );
+          let videos: Array<{ videoId: string; title: string; durationSec: number }> = playlistResults.flat();
 
           if (videos.length === 0) {
             videos = [
-              { videoId: 'oirggaMwVFo', title: 'Brasil Líder Musical', durationSec: 240 },
-              { videoId: 'S24bO6Tsezk', title: 'Brasil Líder Seleção 1', durationSec: 240 },
-              { videoId: '_ZhMRXBw0do', title: 'Brasil Líder Seleção 2', durationSec: 240 },
-              { videoId: 'XwVa7UqUnC8', title: 'Brasil Líder Seleção 3', durationSec: 240 },
-              { videoId: 'c0N41PjzbE8', title: 'Brasil Líder Seleção 4', durationSec: 240 }
+              { videoId: 'k6M5C-oKw9k', title: 'Ne-Yo - Miss Independent', durationSec: 240 },
+              { videoId: 'GJ26gAc7BtU', title: 'Chris Brown - Say Goodbye', durationSec: 260 },
+              { videoId: 'eNII9PDlFJ0', title: 'Chris Brown - Kiss Kiss', durationSec: 250 },
+              { videoId: '0habxsuXW4g', title: 'Mariah Carey - We Belong Together', durationSec: 205 },
+              { videoId: '8XNaPX6MKlU', title: 'Mary J. Blige - Be Without You', durationSec: 250 },
+              { videoId: 'H64QG4UsrGI', title: 'Mario - Let Me Love You', durationSec: 255 },
+              { videoId: 's1ysoohV_zA', title: 'The Human League - Human', durationSec: 225 },
+              { videoId: 'uPudE8nDog0', title: "The Human League - Don't You Want Me", durationSec: 235 },
+              { videoId: 'p3j2NYZ8FKs', title: 'Pet Shop Boys - West End Girls', durationSec: 245 }
             ];
           } else {
-            const anchorIdx = videos.findIndex((v) => v.videoId === anchorVideoId);
-            if (anchorIdx > 0) {
-              videos = [...videos.slice(anchorIdx), ...videos.slice(0, anchorIdx)];
-            }
-            // Responde imediatamente com a playlist RSS para não atrasar o boot inicial, e sonda durações reais em segundo plano
-            const probeLimit = Math.min(videos.length, 15);
+            const probeLimit = Math.min(videos.length, 45);
             void Promise.allSettled(
               videos.slice(0, probeLimit).map(async (v) => {
                 try {
                   const wr = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(v.videoId)}`, {
-                    signal: AbortSignal.timeout(2200),
+                    signal: AbortSignal.timeout(2500),
                     headers: { 'User-Agent': 'Mozilla/5.0' }
                   });
                   if (wr.ok) {
@@ -9831,7 +10156,7 @@ export function registerExternalServices(middlewares: any) {
             ).then(() => {
               const totalUpdated = videos.reduce((acc, v) => acc + Math.max(45, Number(v.durationSec) || 240), 0) || 240;
               apiResponseCache.set(cacheKey, {
-                body: JSON.stringify({ playlistId, epochStartSec: EPOCH_START_SEC, totalDurationSec: totalUpdated, videos }),
+                body: JSON.stringify({ playlistIds, epochStartSec: EPOCH_START_SEC, totalDurationSec: totalUpdated, videos }),
                 ts: Date.now()
               });
             });
@@ -9839,7 +10164,7 @@ export function registerExternalServices(middlewares: any) {
 
           const totalDurationSec = videos.reduce((acc, v) => acc + Math.max(45, Number(v.durationSec) || 240), 0) || 240;
           const payloadObj = {
-            playlistId,
+            playlistIds,
             epochStartSec: EPOCH_START_SEC,
             totalDurationSec,
             videos

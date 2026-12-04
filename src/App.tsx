@@ -71,9 +71,9 @@ export default function App() {
     <>
       {/* AUDIO ELEMENTS */}
       <audio id="introAudio" playsInline preload="none" src="/vinheta.mp3" />
-      <audio id="vinheta10Audio" playsInline preload="none" src="https://files.catbox.moe/xnip6k.mp3" />
-      <audio id="vinhetaTransicaoAudio" playsInline preload="none" src="https://files.catbox.moe/xnip6k.mp3" />
-      <audio id="podcastVinhetaAudio" playsInline preload="none" src="https://files.catbox.moe/xnip6k.mp3" />
+      <audio id="vinheta10Audio" playsInline preload="none" src="/vinheta.mp3" />
+      <audio id="vinhetaTransicaoAudio" playsInline preload="none" src="/vinheta.mp3" />
+      <audio id="podcastVinhetaAudio" playsInline preload="none" src="/vinheta.mp3" />
       <audio id="top3IntroAudio" playsInline preload="none" />
       <audio id="radioAudio" playsInline preload="none" style={{ position: 'absolute', width: '1px', height: '1px', opacity: 0, pointerEvents: 'none' }} />
       <audio id="radioAudioNext" playsInline preload="none" style={{ position: 'absolute', width: '1px', height: '1px', opacity: 0, pointerEvents: 'none' }} />
@@ -118,6 +118,78 @@ export default function App() {
       </div>
 
       <div id="loader" style={{ display: 'none' }} />
+      <div id="goal3DBall" className="goal-3d-ball" aria-hidden="true">
+        <img
+          src="https://raw.githubusercontent.com/Tarikul-Islam-Anik/Animated-Fluent-Emojis/master/Emojis/Activities/Soccer%20Ball.png"
+          alt="Gol ao vivo"
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            (e.currentTarget as HTMLImageElement).src =
+              'data:image/svg+xml;utf8,' +
+              encodeURIComponent(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#ffffff" stroke="#1e293b" stroke-width="3"/><polygon points="32,14 43,22 39,36 25,36 21,22" fill="#0f172a"/><polygon points="32,2 40,8 32,14 24,8" fill="#0f172a"/><polygon points="58,24 52,32 43,22 50,13" fill="#0f172a"/><polygon points="6,24 14,13 21,22 12,32" fill="#0f172a"/><polygon points="18,54 14,43 25,36 30,48" fill="#0f172a"/><polygon points="46,54 34,48 39,36 50,43" fill="#0f172a"/></svg>'
+              );
+          }}
+        />
+      </div>
+
+      {/* PLACAR DA TV BROADCAST (RESTAURADO JUNTO À BOLINHA 3D) */}
+      <div className="tv-scoreboard-container" id="goalPopupCard" aria-live="polite">
+        <button
+          type="button"
+          className="tv-close-btn"
+          aria-label="Fechar placar da TV"
+          onClick={() => window.closeGoalPopup?.()}
+        >
+          <i className="fa-solid fa-xmark" />
+        </button>
+        <div className="tv-championship" id="tvChamps">AO VIVO</div>
+        <div className="tv-scoreboard-wrapper">
+          <div className="tv-scoreboard" id="tvScoreboard">
+            <div className="tv-side tv-side-home">
+              <div className="tv-team">
+                <div className="tv-logo-box">
+                  <img id="tvLogoHome" alt="" referrerPolicy="no-referrer" style={{ display: 'none' }} />
+                  <div id="tvFallbackHome" className="tv-fallback-shield" style={{ display: 'none' }} />
+                </div>
+                <div className="tv-shield-events-list" id="tvEventsHome" />
+              </div>
+              <div className="tv-team-row">
+                <span className="tv-team-abbr" id="tvNameHome">CAS</span>
+              </div>
+              <div className="tv-color-bar" id="tvColorHome" />
+            </div>
+
+            <div className="tv-score-center">
+              <span id="tvScoreHome">0</span>
+              <span className="tv-score-divider">x</span>
+              <span id="tvScoreAway">0</span>
+            </div>
+
+            <div className="tv-side tv-side-away">
+              <div className="tv-color-bar" id="tvColorAway" />
+              <div className="tv-team-row">
+                <span className="tv-team-abbr" id="tvNameAway">FOR</span>
+              </div>
+              <div className="tv-team">
+                <div className="tv-logo-box">
+                  <img id="tvLogoAway" alt="" referrerPolicy="no-referrer" style={{ display: 'none' }} />
+                  <div id="tvFallbackAway" className="tv-fallback-shield" style={{ display: 'none' }} />
+                </div>
+                <div className="tv-shield-events-list" id="tvEventsAway" />
+              </div>
+            </div>
+          </div>
+          <div className="tv-var-sub-bar" id="tvVarSubBar" style={{ display: 'none' }}>
+            <div className="tv-var-sub-digits" id="tvVarSubDigits">0 0</div>
+            <div className="tv-var-sub-label">GOL ANULADO PELO VAR</div>
+          </div>
+          <div className="tv-bottom-meta-row">
+            <div className="tv-time-bar" id="tvTime">AO VIVO</div>
+            <div className="tv-goals-bottom-bar" id="tvGoalsBottomBar" />
+          </div>
+        </div>
+      </div>
 
       {/* TICKER COM BOTÃO PAUSE */}
       <div className="ticker-bar">
@@ -225,8 +297,6 @@ export default function App() {
                   { topic: 'cetsp', label: 'CET-SP Trânsito' },
                   { topic: 'artesp', label: 'ARTESP Rodovias' },
                   { topic: 'ecovias', label: 'Ecovias Imigrantes' },
-                  { topic: 'estradas', label: 'Estradas.com.br' },
-                  { topic: 'pmsp', label: 'PM-SP Notícias' },
                   { topic: 'brasil_caminhoneiro', label: 'Brasil Caminhoneiro' },
                   { topic: 'penaestrada', label: 'Pé na Estrada' },
                   { topic: 'mobilidade_sampa', label: 'Mobilidade Sampa' },
@@ -379,17 +449,6 @@ export default function App() {
             </a>
           </div>
           <div className="nav-actions">
-            <button
-              type="button"
-              id="navNotifProgramasBtn"
-              className="nav-notif-programas-btn"
-              onClick={() => (window as any).toggleProgramNotifications?.()}
-              aria-label="Receber notificação quando um programa começar"
-              title="Clique para receber notificação no celular e computador quando cada programa começar"
-            >
-              <i id="navNotifProgramasIcon" className="fa-regular fa-bell" />
-              <span id="navNotifProgramasLabel">Notificações</span>
-            </button>
             <button aria-label="Menu" className="menu-toggle" onClick={() => window.openDrawer?.()}>
               <i className="fa-solid fa-bars" />
             </button>
@@ -920,10 +979,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* TROCA SOLICITADA: Cards de notícias que estavam no Início colocados aqui embaixo do celular de Podcast */}
-          <div className="app">
-            <div className="news-grid" id="home-news-grid" style={{ marginTop: '36px' }} />
-          </div>
         </section>
       </div>
 
@@ -947,7 +1002,7 @@ export default function App() {
               {APOIADORES_DATA.map((ap) => (
                 <div key={ap.id} className="sponsor-card" style={{ padding: '20px 16px' }}>
                   <div className="sponsor-logo" style={{ maxHeight: '110px' }}>
-                    <img src={ap.logo} alt={ap.nome} />
+                    <img src={ap.logo || undefined} alt={ap.nome} />
                   </div>
                   {ap.badge && (
                     <span style={{ background: 'rgba(0,156,59,0.1)', color: 'var(--green)', fontSize: '10px', fontWeight: 900, padding: '3px 8px', borderRadius: '99px', textTransform: 'uppercase', marginBottom: '8px' }}>
@@ -1012,7 +1067,7 @@ export default function App() {
                       {prod.descontoBadge}
                     </span>
                     <img
-                      src={prod.imagem}
+                      src={prod.imagem || undefined}
                       alt={prod.nome}
                       style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                       loading="lazy"
@@ -1084,7 +1139,7 @@ export default function App() {
               <div key={`rodape-atc-${promo.id}-${i}`} className="sponsor-card" style={{ width: '250px', flexShrink: 0, padding: '16px 12px' }}>
                 <div className="sponsor-logo" style={{ background: '#ffffff', borderRadius: '12px', padding: '8px', height: '115px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <img
-                    src={promo.imagem}
+                    src={promo.imagem || undefined}
                     alt={promo.nome}
                     loading="lazy"
                     referrerPolicy="no-referrer"
@@ -1185,19 +1240,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Notification Bell + Horizontal Volume with '-' and '+' buttons */}
+          {/* Right: Horizontal Volume with '-' and '+' buttons */}
           <div className="player-right-cluster">
-            <button
-              type="button"
-              id="btnNotifProgramas"
-              className="player-notif-btn"
-              onClick={() => (window as any).toggleProgramNotifications?.()}
-              aria-label="Ativar notificações quando iniciar um novo programa"
-              title="Receber notificação quando iniciar cada programa"
-            >
-              <i id="notifProgramasIcon" className="fa-regular fa-bell" />
-              <span id="notifProgramasLabel" className="player-notif-label">Avisos</span>
-            </button>
             <div className="player-vol-horizontal" id="playerVolHorizontal">
               <button
                 type="button"

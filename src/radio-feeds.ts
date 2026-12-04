@@ -2,11 +2,11 @@ import { ESTADOS_BRASIL } from './radio-data.ts';
 
 export const mainFeeds = [
   { nome: "Rádio 2 Notícias", url: "https://news.google.com/rss/search?q=site:radio2.com.br+noticias" },
-  { nome: "Rádio Senado", url: "https://www12.senado.leg.br/noticias" },
-  { nome: "Polícia Militar 190", url: "https://portaldenoticias.policiamilitar.sp.gov.br/" },
-  { nome: "Estradas.com.br", url: "https://news.google.com/rss/search?q=site:estradas.com.br+noticias" },
-  { nome: "Revista Caminhoneiro", url: "https://news.google.com/rss/search?q=site:revistacaminhoneiro.com.br+noticias" },
-  { nome: "Antena 1 Música", url: "https://www.antena1.com.br/feed/atom/musica" },
+  { nome: "G1", url: "https://g1.globo.com/rss/g1/" },
+  { nome: "CNN Brasil", url: "https://www.cnnbrasil.com.br/feed/" },
+  { nome: "UOL", url: "http://rss.uol.com.br/feed/noticias.xml" },
+  { nome: "BBC Brasil", url: "https://feeds.bbci.co.uk/portuguese/rss.xml" },
+  { nome: "Metrópoles", url: "https://www.metropoles.com/feed" },
   { nome: "TudoGostoso", url: "https://news.google.com/rss/search?q=site:tudogostoso.com.br+receita" },
   { nome: "Prefeitura SP - Saúde", url: "https://news.google.com/rss/search?q=site:prefeitura.sp.gov.br+saude+noticias" },
   { nome: "SPTrans", url: "https://news.google.com/rss/search?q=site:sptrans.com.br+noticias" },
@@ -15,17 +15,15 @@ export const mainFeeds = [
 
 export const fallbackNoticiasPortais = [
   { fonte: "Rádio 2", titulo: "Agência de Notícias: Governo e setores produtivos ampliam investimentos e crédito para infraestrutura nacional" },
-  { fonte: "Rádio Senado", titulo: "Notícias Senado: Comissão aprova novas regras de incentivo fiscal e proteção ao consumidor no comércio eletrônico" },
-  { fonte: "Polícia Militar 190", titulo: "Portal 190 PM-SP: Operação Impacto prende foragidos e apreende armamentos ilegais em ações táticas" },
-  { fonte: "Estradas.com.br", titulo: "Boletim das Rodovias: Fiscalização eletrônica, obras nas pistas e fluxo monitorado nas principais vias federais e estaduais" },
-  { fonte: "Revista Caminhoneiro", titulo: "Transporte de Cargas: Tecnologia de telemetria reduz consumo e melhora rotas logísticas para os caminhoneiros do Brasil" },
-  { fonte: "Antena 1 Música", titulo: "Antena 1 Música: Bruno Mars e Lady Gaga lideram o ranking mundial com a canção 'Die With A Smile'" },
+  { fonte: "G1", titulo: "Principais destaques da economia, serviços e mobilidade urbana nas capitais brasileiras" },
+  { fonte: "CNN Brasil", titulo: "Cobertura completa em tempo real sobre decisões econômicas e relações internacionais" },
+  { fonte: "UOL", titulo: "Atualizações do mercado nacional e prestação de serviços para o cidadão" },
+  { fonte: "BBC Brasil", titulo: "Ciência, tecnologia e sustentabilidade impulsionam projetos inovadores pelo mundo" },
+  { fonte: "Metrópoles", titulo: "Giro de notícias exclusivas e informações em tempo real de todo o país" },
   { fonte: "Rádio 2", titulo: "Mercado de trabalho registra aumento em vagas para tecnologia, logística e serviços nas capitais brasileiras" },
-  { fonte: "Rádio Senado", titulo: "Notícias Senado: Plenário debate diretrizes de sustentabilidade para o agronegócio e ampliação da matriz de energia limpa" },
-  { fonte: "Polícia Militar 190", titulo: "Portal 190 PM-SP: Radiopatrulha e Comando Tático interceptam veículos roubados e desarticulam esquema criminoso" },
-  { fonte: "Estradas.com.br", titulo: "Segurança Viária: Dicas essenciais de manutenção preventiva para motoristas e transportadores de cargas pesadas" },
-  { fonte: "Revista Caminhoneiro", titulo: "Novas tecnologias para motores pesados garantem sustentabilidade e maior durabilidade nas estradas brasileiras" },
-  { fonte: "Antena 1 Música", titulo: "Antena 1 Música: Billie Eilish e Coldplay alcançam o topo das paradas internacionais com novos singles" },
+  { fonte: "Agência Brasil", titulo: "Programas públicos ampliam qualificação técnica, educação e acesso digital no país" },
+  { fonte: "Folha de S.Paulo", titulo: "Mobilidade elétrica e energias renováveis crescem em ritmo acelerado no mercado brasileiro" },
+  { fonte: "Estadão", titulo: "Novas obras de mobilidade e modernização viária atendem regiões metropolitanas" },
   { fonte: "Desenhos Clássicos na TV", titulo: "Acervo de Ouro: Os Flintstones, Tom & Jerry, Caverna do Dragão, Pica-Pau e Scooby-Doo marcaram época na televisão!" }
 ];
 
@@ -42,7 +40,7 @@ export const fallbackNoticiasEntretenimento = [
   { fonte: "G1", titulo: "Hits do momento: as faixas mais tocadas nas rádios e plataformas de streaming no Brasil" },
   { fonte: "UOL", titulo: "Grandes festivais de música anunciam line-up histórico com lendas do pop e do sertanejo" },
   { fonte: "Terra", titulo: "Sucessos atemporais continuam no topo das paradas e conquistam nova geração de ouvintes" },
-  { fonte: "Antena 1", titulo: "Produção musical de alta fidelidade ganha força com novas tecnologias de mixagem imersiva" },
+  { fonte: "CNN Brasil", titulo: "Produção musical de alta fidelidade ganha força com novas tecnologias de mixagem imersiva" },
   { fonte: "Band", titulo: "Turnês nacionais batem recorde de público e movimentam o turismo cultural no país" },
   { fonte: "Metrópoles", titulo: "Artistas revelam bastidores da gravação de novos álbuns e parcerias inéditas" }
 ];
@@ -219,7 +217,7 @@ export const entretenimentoFeeds = [
   { nome: "G1 Música", url: "https://g1.globo.com/rss/g1/pop-arte/" },
   { nome: "Terra Música", url: "https://news.google.com/rss/search?q=site:terra.com.br/diversao/musica" },
   { nome: "UOL Splash", url: "https://news.google.com/rss/search?q=site:uol.com.br/splash/musica" },
-  { nome: "Antena 1", url: "https://www.antena1.com.br/feed/atom/musica" }
+  { nome: "Rolling Stone Brasil", url: "https://news.google.com/rss/search?q=site:rollingstone.com.br+musica" }
 ];
 
 export const podcastFeeds = [
